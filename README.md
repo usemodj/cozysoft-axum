@@ -108,3 +108,13 @@ PostgreSQL 통합 테스트는 임시 테이블과 로컬 모의 제공자를 �
 ```powershell
 cargo test -- --ignored
 ```
+
+## DB 수동 적용
+
+```sh
+psql "postgres://cozysoft:cozysoft@localhost:5432/cozysoft" -f migrations/0001_init.sql
+```
+참고
+
+- 서버가 첫 DB 사용 시 이 파일을 자동 적용하는 방식은 유지했습니다. 따라서 수동 적용은 필수가 아닙니다.
+- 스키마를 바꿀 때는 0002_*.sql처럼 새 파일을 추가하고 initialize()에서 함께 실행하면 됩니다. 버전 추적 테이블이 필요해지면 sqlx migrate로 전환할 수 있습니다.
