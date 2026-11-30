@@ -1,0 +1,19 @@
+[package]
+name = "cozysoft-axum"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.8"
+axum-extra = { version = "0.12", features = ["cookie"] }
+base64 = "0.22"
+dotenvy = "0.15"
+pulldown-cmark = "0.13"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls"] }
+subtle = "2"
+time = "0.3"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
