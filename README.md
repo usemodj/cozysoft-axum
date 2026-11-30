@@ -112,7 +112,7 @@ cargo test -- --ignored
 ## DB 수동 적용
 
 ```sh
-psql "postgres://cozysoft:cozysoft@localhost:5432/cozysoft" -f migrations/0001_init.sql
+psql "postgres://<db-user>:<user-password>@localhost:5432/<db-name>" -f migrations/0001_init.sql
 ```
 참고
 
