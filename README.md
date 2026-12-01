@@ -1,6 +1,19 @@
 
 # CozySoft.kr : 문서 요약 링크 사이트
 
+## [rust.cozysoft.kr](http://rust.cozysoft.kr) : Rust Quick Start
+
+Rust 설치부터 객체지향 프로그래밍까지 단계별로 배우는 한국어 입문 튜토리얼 웹사이트입니다.
+
+- **기초:** Rust 설치, Cargo 사용법, Hello World, 변수, 데이터 타입, 함수, 제어 흐름
+- **핵심 개념:** 소유권, 빌림(참조), 슬라이스, 구조체, 열거형, 컬렉션, 에러 처리
+- **심화:** 제네릭, 트레이트, 라이프타임, 클로저와 이터레이터, 스마트 포인터, 동시성, 비동기, 객체지향 프로그래밍
+- **실전:** 모듈과 크레이트, 테스트, 입출력, 종합 프로젝트, 부록(키워드·연산자·derive·용어집·참고 자료)
+- **학습 자료:** 상세한 설명, 실행 가능한 Rust 예제와 테스트 코드, 참고 자료 링크
+- **편의 기능:** 우측 페이지 목차, 문법 강조, 코드 복사·Playground 실행, 읽음 진행도, 테마 선택
+
+Rust, Axum과 Tokio로 구현했으며 Markdown 문서를 사이트에 제공합니다.
+
 ## [algo.cozysoft.kr](http://algo.cozysoft.kr) : Rust Data Structures and Algorithms
 
 Rust의 자료구조와 알고리즘을 한국어로 학습하는 웹사이트입니다.

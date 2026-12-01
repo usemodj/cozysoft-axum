@@ -98,13 +98,13 @@ fn render_home(auth_header: &str) -> String {
     <section class="hero">
       <div class="hero-copy">
         <span class="eyebrow"><span class="dot"></span> RUST STUDY GUIDE</span>
-        <h1>Rust를 배우는<br><em>두 가지 길.</em></h1>
-        <p>자료구조와 알고리즘부터 디자인 패턴까지. 개념과 예제를 살펴보며 한 걸음씩 배워보세요.</p>
+        <h1>Rust를 배우는<br><em>세 가지 길.</em></h1>
+        <p>입문 튜토리얼부터 자료구조·알고리즘, 디자인 패턴까지. 개념과 예제를 살펴보며 한 걸음씩 배워보세요.</p>
         <a class="button" href="#sites">학습 사이트 둘러보기 <span aria-hidden="true">↓</span></a>
       </div>
       <div class="hero-art" aria-hidden="true">
         <div class="art-label"><span>THE BUILDING BLOCKS</span><span>01 — {count:02}</span></div>
-        <div class="art-code"><div class="art-dots"><i></i><i></i><i></i></div><p><span>let</span> learning = [</p><p class="indent">"자료구조와 알고리즘",</p><p class="indent">"Rust 디자인 패턴",</p><p>];</p></div>
+        <div class="art-code"><div class="art-dots"><i></i><i></i><i></i></div><p><span>let</span> learning = [</p><p class="indent">"Rust 입문 튜토리얼",</p><p class="indent">"자료구조와 알고리즘",</p><p class="indent">"Rust 디자인 패턴",</p><p>];</p></div>
         <div class="art-footer"><span>LEARN BY BUILDING</span><strong>RUST / STUDY</strong></div>
       </div>
     </section>

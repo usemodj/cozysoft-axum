@@ -122,9 +122,16 @@ a:focus-visible { outline: 3px solid #6c9e72; outline-offset: 4px; }
 .section-heading h2 { margin: 13px 0 8px; font-size: clamp(25px, 3vw, 32px); letter-spacing: -.05em; }
 .section-heading p { margin: 0; color: var(--muted); font-size: 14px; }
 .count { white-space: nowrap; color: #8b9b8e; font-size: 12px; }
-.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-.site-card { padding: 27px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
-.site-card:hover { border-color: #b9d1bb; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 18px; align-items: stretch; }
+.site-card { padding: 27px; border: 1px solid var(--line); border-radius: 14px; background: #fff; transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
+.site-card:hover { border-color: #b9d1bb; transform: translateY(-3px); box-shadow: 0 12px 28px -14px rgba(34, 108, 80, .35); }
+.site-card:hover .card-top span:last-child { transform: translate(2px, -2px); }
+.card-top span:last-child { transition: transform .18s ease; }
+.site-card h2 { word-break: keep-all; }
+.site-card ul { list-style: none; }
+.site-card li { position: relative; padding-left: 4px; }
+.site-card li::before { content: ""; position: absolute; left: -14px; top: .85em; width: 5px; height: 5px; border-radius: 50%; background: #8fbf9f; }
+@media (prefers-reduced-motion: reduce) { .site-card, .card-top span:last-child { transition: none; } .site-card:hover { transform: none; } }
 .card-top { display: flex; justify-content: space-between; color: #91a693; font: 600 11px "Cascadia Mono", Consolas, monospace; }
 .card-top span:last-child { color: #5b8d68; font-size: 19px; }
 .site-card h2 { margin: 20px 0 14px; font-size: 21px; line-height: 1.45; letter-spacing: -.03em; overflow-wrap: anywhere; }
