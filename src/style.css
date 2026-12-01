@@ -191,6 +191,30 @@ footer {
 .danger { color: #a53d3d; }
 .pagination { justify-content: center; margin-top: 24px; }
 
+.admin-stats .board-heading p { max-width: 640px; }
+.site-tabs { flex-wrap: wrap; width: fit-content; max-width: 100%; margin-bottom: 4px; }
+.stat-scope { margin: 10px 0 16px; color: var(--muted); font-size: 13px; }
+.stat-scope strong { color: var(--green); }
+.stat-site { display: inline-block; margin-right: 10px; padding: 1px 8px; border-radius: 999px; background: #eef5ee; color: #3c674b; font-size: 12px; font-weight: 600; }
+.stat-table td a { color: var(--green); }
+.range-tabs { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.range-tabs a { padding: 6px 14px; border-radius: 7px; color: #596b60; font-size: 13px; font-weight: 600; }
+.range-tabs a[aria-current] { background: var(--green); color: #fff; }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 6px; }
+.stat-card { display: flex; flex-direction: column; gap: 6px; padding: 20px 22px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.stat-card span { color: var(--muted); font-size: 12px; font-weight: 600; }
+.stat-card strong { color: var(--green); font-size: 30px; letter-spacing: -.04em; }
+.stat-card small { color: #8b9b8e; font-size: 12px; }
+.chart { display: flex; align-items: flex-end; gap: 3px; height: 170px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.bar { flex: 1; min-width: 2px; border-radius: 3px 3px 0 0; background: #8fbf9f; }
+.bar:hover { background: var(--green); }
+.chart-axis { display: flex; justify-content: space-between; margin-top: 6px; color: #8b9b8e; font: 600 11px "Cascadia Mono", Consolas, monospace; }
+.stat-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.stat-table th, .stat-table td { padding: 10px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+.stat-table th:nth-child(-n+2), .stat-table td:nth-child(-n+2) { text-align: left; }
+.stat-table td:nth-child(2) { overflow-wrap: anywhere; }
+.stat-table .empty { color: var(--muted); text-align: center; }
+
 @media (max-width: 760px) {
     .header-inner { padding: 10px 22px; flex-wrap: wrap; gap: 10px; }
     .hero { grid-template-columns: 1fr; gap: 35px; padding: 55px 22px; }

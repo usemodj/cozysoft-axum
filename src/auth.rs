@@ -312,7 +312,8 @@ impl Auth {
         };
         if let Some(user) = session {
             return format!(
-                "<span class=\"auth-name\">{}님</span><form action=\"/auth/logout\" method=\"post\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><button class=\"auth-button\" type=\"submit\">로그아웃</button></form>",
+                "{}<span class=\"auth-name\">{}님</span><form action=\"/auth/logout\" method=\"post\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><button class=\"auth-button\" type=\"submit\">로그아웃</button></form>",
+                if user.is_admin { "<a class=\"auth-button\" href=\"/admin/stats\">통계</a>" } else { "" },
                 escape(&user.name),
                 escape(&user.csrf)
             );

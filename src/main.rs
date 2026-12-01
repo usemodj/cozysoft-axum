@@ -2,6 +2,7 @@ use axum::{
     Router,
     extract::State,
     http::header,
+    middleware,
     response::{Html, IntoResponse, Response},
     routing::get,
 };
@@ -11,6 +12,7 @@ use std::sync::Arc;
 
 mod auth;
 mod board;
+mod stats;
 
 const README: &str = include_str!("../README.md");
 const HOME_END: &str = "<!-- site:end -->";
@@ -23,6 +25,8 @@ fn app(auth: Arc<auth::Auth>) -> Router {
         .route("/assets/cozysoft-logo.svg", get(logo))
         .merge(auth::routes())
         .merge(board::routes())
+        .merge(stats::routes())
+        .layer(middleware::from_fn_with_state(auth.clone(), stats::track))
         .with_state(auth)
 }
 
@@ -47,7 +51,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let auth = Arc::new(auth::Auth::from_env()?);
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
     println!("CozySoft: http://{}", listener.local_addr()?);
-    axum::serve(listener, app(auth)).await?;
+    axum::serve(
+        listener,
+        app(auth).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 
@@ -178,7 +186,8 @@ mod tests {
         assert!(body.contains("href=\"http://patterns.cozysoft.kr\""));
         assert!(body.contains("레드-블랙 트리"));
         assert!(body.contains("Builder"));
-        assert_eq!(body.matches("class=\"site-card\"").count(), 2);
+        assert!(body.contains("href=\"http://rust.cozysoft.kr\""));
+        assert_eq!(body.matches("class=\"site-card\"").count(), 3);
         assert!(!body.contains("cargo run"));
     }
 
