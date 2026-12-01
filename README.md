@@ -116,7 +116,7 @@ ID는 DB 관리자가 `cozysoft_users`의 `provider`와 `provider_subject`에서
 보여줍니다. 관리자가 아니면 접근할 수 없습니다.
 
 - 이 사이트(홈과 Q&A)의 HTML 페이지 조회는 서버가 직접 기록합니다. 정적 파일, `/admin`·`/auth`, 봇으로 보이는 요청은 제외합니다.
-- 하위 사이트(rust·algo·patterns)는 각 페이지의 `track.js`가 `POST /stats/collect`로 경로를 보내며, 사이트 이름은 브라우저가 붙이는 `Origin` 헤더에서 가져옵니다. 대시보드의 사이트 탭으로 전체·사이트별 통계를 전환합니다. `track.js`는 `cozysoft.kr`을 기본 대상으로 하고, localhost에서는 `http://127.0.0.1:7087`로 보냅니다(`window.COZYSOFT_STATS_URL`로 변경 가능).
+- 하위 사이트(rust·algo·patterns)는 각 페이지의 `track.js`가 `POST /stats/collect`로 경로를 보내며, 사이트 이름은 브라우저가 붙이는 `Origin` 헤더에서 가져옵니다. 대시보드의 사이트 탭으로 전체·사이트별 통계를 전환합니다. `track.js`는 `cozysoft.kr`을 기본 대상으로 하고, localhost에서는 `http://127.0.0.1:6100`로 보냅니다(`window.COZYSOFT_STATS_URL`로 변경 가능).
 - 수집 허용 도메인은 환경변수 `STATS_ALLOWED_HOSTS`(쉼표 구분, 하위 도메인 포함, 기본 `cozysoft.kr,localhost,127.0.0.1`)로 지정합니다. 허용되지 않은 Origin, 잘못된 경로, 봇, 방문자당 분당 120회 초과 요청은 저장하지 않으며 응답은 항상 204입니다.
 - 방문자는 IP와 User-Agent를 서버 시작 시 만든 임의 값과 함께 해시하여 구분하며 원본은 저장하지 않습니다. 서버를 다시 시작하면 같은 사람도 새 방문자로 집계됩니다.
 - 역방향 프록시 뒤에서는 `X-Forwarded-For`의 첫 값을 사용하므로, 프록시가 이 헤더를 덮어쓰도록 설정하세요.
