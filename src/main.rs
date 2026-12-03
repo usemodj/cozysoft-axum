@@ -142,7 +142,7 @@ fn render_layout(title: &str, auth_header: &str, content: &str) -> String {
   <header class="header">
     <div class="header-inner">
       <a class="brand" href="/" aria-label="CozySoft 홈"><img class="brand-logo" src="/assets/cozysoft-logo.svg" alt="" width="549" height="160"><span class="brand-light">/ RUST NOTES</span></a>
-      <nav aria-label="주 메뉴"><a href="/#sites">학습 사이트</a> <a href="/questions">Q&amp;A</a></nav>
+      <nav aria-label="주 메뉴"><a href="/#sites">학습 사이트</a> <a href="/popular">인기 페이지</a> <a href="/questions">Q&amp;A</a></nav>
       <div class="auth-controls" aria-label="로그인">{auth_header}</div>
     </div>
   </header>

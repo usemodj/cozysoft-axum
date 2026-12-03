@@ -195,6 +195,20 @@ footer {
 .site-tabs { flex-wrap: wrap; width: fit-content; max-width: 100%; margin-bottom: 4px; }
 .stat-scope { margin: 10px 0 16px; color: var(--muted); font-size: 13px; }
 .stat-scope strong { color: var(--green); }
+.more-link { margin-left: 8px; font-size: 13px; font-weight: 500; }
+.popular-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.popular-item { display: grid; grid-template-columns: 36px 1fr auto; gap: 14px; align-items: start; padding: 16px; border: 1px solid var(--line, #e2e8e4); border-radius: 12px; background: #fff; }
+.popular-rank { font-weight: 700; color: var(--green); font-size: 18px; text-align: center; }
+.popular-title { font-weight: 700; font-size: 16px; overflow-wrap: anywhere; }
+.popular-url { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 6px; font-size: 12px; color: var(--muted); }
+.popular-url code { overflow-wrap: anywhere; }
+.popular-summary { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.popular-summary.none { font-style: italic; opacity: .8; }
+.popular-stats { text-align: right; white-space: nowrap; }
+.popular-stats strong { display: block; font-size: 20px; color: var(--green); }
+.popular-stats small { color: var(--muted); }
+.popular-empty { padding: 24px; text-align: center; color: var(--muted); }
+@media (max-width: 640px) { .popular-item { grid-template-columns: 28px 1fr; } .popular-stats { grid-column: 2; text-align: left; } }
 .stat-site { display: inline-block; margin-right: 10px; padding: 1px 8px; border-radius: 999px; background: #eef5ee; color: #3c674b; font-size: 12px; font-weight: 600; }
 .stat-table td a { color: var(--green); }
 .range-tabs { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }

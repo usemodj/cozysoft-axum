@@ -13,3 +13,13 @@ ALTER TABLE cozysoft_page_views ADD COLUMN IF NOT EXISTS site TEXT NOT NULL DEFA
 
 CREATE INDEX IF NOT EXISTS cozysoft_page_views_created_at_idx ON cozysoft_page_views (created_at);
 CREATE INDEX IF NOT EXISTS cozysoft_page_views_site_created_at_idx ON cozysoft_page_views (site, created_at);
+
+-- Latest title and summary reported for each page, shown in the popular pages list.
+CREATE TABLE IF NOT EXISTS cozysoft_page_meta (
+    site TEXT NOT NULL,
+    path TEXT NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (site, path)
+);
