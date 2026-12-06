@@ -425,7 +425,7 @@ async fn start(
             .append_pair("state", &state);
         if provider == Provider::Google {
             query
-                .append_pair("scope", "openid profile")
+                .append_pair("scope", "openid profile email")
                 .append_pair("code_challenge", &digest(&verifier))
                 .append_pair("code_challenge_method", "S256");
         }
@@ -456,6 +456,7 @@ struct TokenResponse {
 struct GoogleProfile {
     sub: String,
     name: Option<String>,
+    email: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -469,6 +470,7 @@ struct NaverProfile {
     id: String,
     name: Option<String>,
     nickname: Option<String>,
+    email: Option<String>,
 }
 
 async fn callback(
@@ -551,7 +553,7 @@ async fn finish_login(
         .json::<TokenResponse>()
         .await
         .map_err(|error| internal("Invalid OAuth token response", error))?;
-    let (subject, name) = match provider {
+    let (subject, name, email) = match provider {
         Provider::Google => {
             let profile = auth
                 .client
@@ -567,6 +569,7 @@ async fn finish_login(
             (
                 profile.sub,
                 profile.name.unwrap_or_else(|| "Google 사용자".into()),
+                profile.email,
             )
         }
         Provider::Naver => {
@@ -595,6 +598,7 @@ async fn finish_login(
                     .name
                     .or(profile.nickname)
                     .unwrap_or_else(|| "네이버 사용자".into()),
+                profile.email,
             )
         }
     };
@@ -603,6 +607,9 @@ async fn finish_login(
         return Err(AuthError::unavailable());
     }
     let name: String = name.chars().take(100).collect();
+    let email = email
+        .map(|e| e.trim().to_string())
+        .filter(|e| e.len() <= 320 && e.contains('@'));
     let session = random_token();
     let csrf = random_token();
     let mut tx = auth
@@ -611,8 +618,8 @@ async fn finish_login(
         .await
         .map_err(|error| internal("Session transaction failed", error))?;
     let is_admin = auth.is_configured_admin(provider.key(), &subject);
-    let (user_id,) = sqlx::query_as::<_, (i64,)>("INSERT INTO cozysoft_users (provider, provider_subject, display_name, is_admin) VALUES ($1, $2, $3, $4) ON CONFLICT (provider, provider_subject) DO UPDATE SET display_name = EXCLUDED.display_name, is_admin = EXCLUDED.is_admin RETURNING id")
-        .bind(provider.key()).bind(subject).bind(name).bind(is_admin).fetch_one(&mut *tx).await.map_err(|error| internal("User update failed", error))?;
+    let (user_id,) = sqlx::query_as::<_, (i64,)>("INSERT INTO cozysoft_users (provider, provider_subject, display_name, is_admin, email) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (provider, provider_subject) DO UPDATE SET display_name = EXCLUDED.display_name, is_admin = EXCLUDED.is_admin, email = COALESCE(EXCLUDED.email, cozysoft_users.email) RETURNING id")
+        .bind(provider.key()).bind(subject).bind(name).bind(is_admin).bind(email).fetch_one(&mut *tx).await.map_err(|error| internal("User update failed", error))?;
     if let Some(old) = jar.get(SESSION_COOKIE).filter(|c| valid_token(c.value())) {
         sqlx::query("DELETE FROM cozysoft_sessions WHERE token_hash = $1")
             .bind(digest(old.value()))
@@ -1133,7 +1140,7 @@ mod tests {
                 "google" => (
                     StatusCode::OK,
                     [(header::CONTENT_TYPE, "application/json")],
-                    r#"{"sub":"same-subject","name":"Google <user>"}"#,
+                    r#"{"sub":"same-subject","name":"Google <user>","email":" g@example.com "}"#,
                 ),
                 "naver" => (
                     StatusCode::OK,
@@ -1383,6 +1390,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(users, 2);
+        let emails: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT provider, email FROM cozysoft_users ORDER BY provider")
+                .fetch_all(&auth.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            emails,
+            vec![
+                ("google".to_string(), Some("g@example.com".to_string())),
+                ("naver".to_string(), None)
+            ]
+        );
         auth.pool.close().await;
         server.abort();
     }

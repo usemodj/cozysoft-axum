@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS cozysoft_users (
 );
 
 ALTER TABLE cozysoft_users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE cozysoft_users ADD COLUMN IF NOT EXISTS email TEXT;
 
 CREATE TABLE IF NOT EXISTS cozysoft_sessions (
     token_hash TEXT PRIMARY KEY,
@@ -45,3 +46,5 @@ CREATE TABLE IF NOT EXISTS cozysoft_answers (
 
 CREATE INDEX IF NOT EXISTS cozysoft_questions_user_id_id_idx ON cozysoft_questions (user_id, id DESC);
 CREATE INDEX IF NOT EXISTS cozysoft_answers_question_id_id_idx ON cozysoft_answers (question_id, id);
+
+ALTER TABLE cozysoft_questions ADD COLUMN IF NOT EXISTS is_private BOOLEAN NOT NULL DEFAULT false;

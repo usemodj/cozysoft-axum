@@ -15,7 +15,7 @@ use subtle::ConstantTimeEq;
 use crate::auth::{Auth, SessionUser, escape, internal};
 
 type BoardResult<T> = Result<T, Response>;
-type Question = (i64, i64, String, String, String, String);
+type Question = (i64, i64, String, String, String, String, bool);
 type Answer = (i64, i64, String, String, String);
 
 pub fn routes() -> Router<Arc<Auth>> {
@@ -210,17 +210,21 @@ async fn list_page(
     auth.initialize()
         .await
         .map_err(IntoResponse::into_response)?;
-    let rows = sqlx::query_as::<_, (i64, String, String, String, i64)>(
-        "SELECT q.id, q.title, u.display_name, to_char(q.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), (SELECT count(*) FROM cozysoft_answers a WHERE a.question_id = q.id) FROM cozysoft_questions q JOIN cozysoft_users u ON u.id = q.user_id WHERE ($1::bigint IS NULL OR q.user_id = $1) ORDER BY q.id DESC LIMIT 51 OFFSET $2"
+    // Private questions are listed only to their author and to admins.
+    let rows = sqlx::query_as::<_, (i64, String, String, String, i64, bool)>(
+        "SELECT q.id, q.title, u.display_name, to_char(q.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), (SELECT count(*) FROM cozysoft_answers a WHERE a.question_id = q.id), q.is_private FROM cozysoft_questions q JOIN cozysoft_users u ON u.id = q.user_id WHERE ($1::bigint IS NULL OR q.user_id = $1) AND (NOT q.is_private OR $3 OR q.user_id = $4) ORDER BY q.id DESC LIMIT 51 OFFSET $2"
     ).bind(if only_mine { current.as_ref().map(|u| u.id) } else { None })
-        .bind((page_number - 1) * 50).fetch_all(&auth.pool).await.map_err(database)?;
+        .bind((page_number - 1) * 50)
+        .bind(current.as_ref().is_some_and(|u| u.is_admin))
+        .bind(current.as_ref().map_or(-1, |u| u.id))
+        .fetch_all(&auth.pool).await.map_err(database)?;
     let title = if only_mine {
         "내 질문"
     } else {
         "Q&A 게시판"
     };
     let mut body = format!(
-        "<div class=\"board-heading\"><div><span class=\"eyebrow\">PUBLIC Q&amp;A</span><h1>{title}</h1><p>질문과 답변은 누구나 볼 수 있습니다. 개인정보를 작성하지 마세요.</p></div><div class=\"board-actions\"><a class=\"auth-button\" href=\"/questions\">전체 질문</a>"
+        "<div class=\"board-heading\"><div><span class=\"eyebrow\">PUBLIC Q&amp;A</span><h1>{title}</h1><p>질문은 기본 공개이며, 🔒 비공개 질문은 작성자와 관리자만 볼 수 있습니다. 개인정보를 작성하지 마세요.</p></div><div class=\"board-actions\"><a class=\"auth-button\" href=\"/questions\">전체 질문</a>"
     );
     if current.is_some() {
         body.push_str("<a class=\"auth-button\" href=\"/questions/mine\">내 질문</a><a class=\"button\" href=\"/questions/new\">질문 작성</a>");
@@ -231,8 +235,9 @@ async fn list_page(
     if rows.is_empty() {
         body.push_str("<p>표시할 질문이 없습니다.</p>");
     }
-    for (id, title, name, created, count) in rows.iter().take(50) {
-        body.push_str(&format!("<article class=\"question-row\"><a href=\"/questions/{id}\">{}</a><div class=\"board-meta\">{} · {} UTC · 답변 {count}</div></article>", escape(title), escape(name), escape(created)));
+    for (id, title, name, created, count, private) in rows.iter().take(50) {
+        let badge = if *private { "<span class=\"badge-private\">🔒 비공개</span> " } else { "" };
+        body.push_str(&format!("<article class=\"question-row\">{badge}<a href=\"/questions/{id}\">{}</a><div class=\"board-meta\">{} · {} UTC · 답변 {count}</div></article>", escape(title), escape(name), escape(created)));
     }
     body.push_str("</div><div class=\"board-actions pagination\">");
     let path = if only_mine {
@@ -261,7 +266,7 @@ async fn find_question(auth: &Auth, id: i64) -> BoardResult<Question> {
     auth.initialize()
         .await
         .map_err(IntoResponse::into_response)?;
-    sqlx::query_as::<_, Question>("SELECT q.id, q.user_id, q.title, q.body, u.display_name, to_char(q.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM cozysoft_questions q JOIN cozysoft_users u ON u.id = q.user_id WHERE q.id = $1")
+    sqlx::query_as::<_, Question>("SELECT q.id, q.user_id, q.title, q.body, u.display_name, to_char(q.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), q.is_private FROM cozysoft_questions q JOIN cozysoft_users u ON u.id = q.user_id WHERE q.id = $1")
         .bind(id).fetch_optional(&auth.pool).await.map_err(database)?
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "질문을 찾을 수 없습니다."))
 }
@@ -286,11 +291,29 @@ async fn detail(
         .session(&jar)
         .await
         .map_err(IntoResponse::into_response)?;
-    let (_, owner, title, text, name, created) = find_question(&auth, id).await?;
+    let (_, owner, title, text, name, created, private) = find_question(&auth, id).await?;
+    // Same response as a missing question so private ids are not revealed.
+    if private && !current.as_ref().is_some_and(|u| u.is_admin || u.id == owner) {
+        return Err(error(StatusCode::NOT_FOUND, "질문을 찾을 수 없습니다."));
+    }
     let answers = sqlx::query_as::<_, Answer>("SELECT a.id, a.user_id, a.body, u.display_name, to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM cozysoft_answers a JOIN cozysoft_users u ON u.id = a.user_id WHERE a.question_id = $1 ORDER BY a.id")
         .bind(id).fetch_all(&auth.pool).await.map_err(database)?;
+    let notice = if private {
+        "<span class=\"badge-private\">🔒 비공개</span> 작성자와 관리자만 볼 수 있는 게시글입니다."
+    } else {
+        "공개 게시글입니다. 누구나 질문과 답변을 볼 수 있습니다."
+    };
+    let admin_email = if current.as_ref().is_some_and(|u| u.is_admin) {
+        sqlx::query_as::<_, (Option<String>,)>("SELECT email FROM cozysoft_users WHERE id = $1")
+            .bind(owner).fetch_optional(&auth.pool).await.map_err(database)?
+            .and_then(|(email,)| email)
+            .map(|email| format!(" · <span class=\"admin-email\">{}</span>", escape(&email)))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
     let mut body = format!(
-        "<a href=\"/questions\">← 질문 목록</a><p class=\"board-notice\">공개 게시글입니다. 누구나 질문과 답변을 볼 수 있습니다.</p><article class=\"board-card\"><h1>{}</h1><p class=\"board-meta\">{} · {} UTC</p><div class=\"board-content\">{}</div>",
+        "<a href=\"/questions\">← 질문 목록</a><p class=\"board-notice\">{notice}</p><article class=\"board-card\"><h1>{}</h1><p class=\"board-meta\">{}{admin_email} · {} UTC</p><div class=\"board-content\">{}</div>",
         escape(&title),
         escape(&name),
         escape(&created),
@@ -322,9 +345,11 @@ fn question_form(
     title: &str,
     body: &str,
     heading: &str,
+    private: bool,
 ) -> String {
+    let checked = if private { " checked" } else { "" };
     format!(
-        "<a href=\"/questions\">← 질문 목록</a><h1>{heading}</h1><p class=\"board-notice\">질문과 답변은 공개됩니다. 개인정보를 작성하지 마세요.</p><form class=\"board-card board-form\" action=\"{action}\" method=\"post\">{}<label for=\"title\">제목</label><input id=\"title\" name=\"title\" required maxlength=\"200\" value=\"{}\"><label for=\"body\">내용 (마크다운 지원)</label><textarea id=\"body\" name=\"body\" required maxlength=\"10000\">{}</textarea><button class=\"button\" type=\"submit\">저장</button></form>",
+        "<a href=\"/questions\">← 질문 목록</a><h1>{heading}</h1><p class=\"board-notice\">기본은 공개이며 누구나 볼 수 있습니다. 비공개로 설정하면 작성자와 관리자만 볼 수 있습니다. 개인정보는 작성하지 마세요.</p><form class=\"board-card board-form\" action=\"{action}\" method=\"post\">{}<label for=\"title\">제목</label><input id=\"title\" name=\"title\" required maxlength=\"200\" value=\"{}\"><label for=\"body\">내용 (마크다운 지원)</label><textarea id=\"body\" name=\"body\" required maxlength=\"10000\">{}</textarea><label class=\"check-row\"><input type=\"checkbox\" name=\"is_private\" value=\"1\"{checked}> 🔒 비공개 (작성자와 관리자만 볼 수 있음)</label><button class=\"button\" type=\"submit\">저장</button></form>",
         hidden_csrf(user),
         escape(title),
         escape(body)
@@ -337,7 +362,7 @@ async fn new_question(State(auth): State<Arc<Auth>>, jar: CookieJar) -> BoardRes
         &auth,
         &jar,
         "질문 작성 | CozySoft",
-        question_form(&user, "/questions/new", "", "", "질문 작성"),
+        question_form(&user, "/questions/new", "", "", "질문 작성", false),
     )
     .await)
 }
@@ -347,6 +372,7 @@ struct QuestionForm {
     csrf: String,
     title: String,
     body: String,
+    is_private: Option<String>,
 }
 
 async fn create_question(
@@ -358,11 +384,12 @@ async fn create_question(
     csrf(&user, &form.csrf)?;
     check_question(&form.title, &form.body)?;
     let (id,): (i64,) = sqlx::query_as(
-        "INSERT INTO cozysoft_questions (user_id, title, body) VALUES ($1, $2, $3) RETURNING id",
+        "INSERT INTO cozysoft_questions (user_id, title, body, is_private) VALUES ($1, $2, $3, $4) RETURNING id",
     )
     .bind(user.id)
     .bind(form.title.trim())
     .bind(form.body.trim())
+    .bind(form.is_private.is_some())
     .fetch_one(&auth.pool)
     .await
     .map_err(database)?;
@@ -375,7 +402,7 @@ async fn edit_question(
     Path(id): Path<i64>,
 ) -> BoardResult<Response> {
     let user = user(&auth, &jar).await?;
-    let (_, owner, title, body, _, _) = find_question(&auth, id).await?;
+    let (_, owner, title, body, _, _, private) = find_question(&auth, id).await?;
     may_edit(&user, owner)?;
     Ok(page(
         &auth,
@@ -387,6 +414,7 @@ async fn edit_question(
             &title,
             &body,
             "질문 수정",
+            private,
         ),
     )
     .await)
@@ -401,10 +429,10 @@ async fn update_question(
     let user = user(&auth, &jar).await?;
     csrf(&user, &form.csrf)?;
     check_question(&form.title, &form.body)?;
-    let (_, owner, _, _, _, _) = find_question(&auth, id).await?;
+    let (_, owner, _, _, _, _, _) = find_question(&auth, id).await?;
     may_edit(&user, owner)?;
-    let result = sqlx::query("UPDATE cozysoft_questions SET title = $1, body = $2 WHERE id = $3 AND (user_id = $4 OR $5)")
-        .bind(form.title.trim()).bind(form.body.trim()).bind(id).bind(user.id).bind(user.is_admin)
+    let result = sqlx::query("UPDATE cozysoft_questions SET title = $1, body = $2, is_private = $6 WHERE id = $3 AND (user_id = $4 OR $5)")
+        .bind(form.title.trim()).bind(form.body.trim()).bind(id).bind(user.id).bind(user.is_admin).bind(form.is_private.is_some())
         .execute(&auth.pool).await.map_err(database)?;
     if result.rows_affected() != 1 {
         return Err(error(StatusCode::NOT_FOUND, "질문을 찾을 수 없습니다."));
@@ -425,7 +453,7 @@ async fn delete_question(
 ) -> BoardResult<Redirect> {
     let user = user(&auth, &jar).await?;
     csrf(&user, &form.csrf)?;
-    let (_, owner, _, _, _, _) = find_question(&auth, id).await?;
+    let (_, owner, _, _, _, _, _) = find_question(&auth, id).await?;
     may_edit(&user, owner)?;
     let result =
         sqlx::query("DELETE FROM cozysoft_questions WHERE id = $1 AND (user_id = $2 OR $3)")
