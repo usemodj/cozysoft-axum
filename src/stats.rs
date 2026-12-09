@@ -452,6 +452,7 @@ fn main_page_info(path: &str) -> Option<(&'static str, &'static str)> {
     match path {
         "/" => Some(("CozySoft 홈", "Rust 자료구조와 디자인 패턴을 배우는 CozySoft 학습 사이트 모음입니다.")),
         "/popular" => Some(("인기 페이지", "최근 30일 동안 조회가 많은 페이지 목록입니다.")),
+        "/blog" => Some(("블로그", "CozySoft 사용자가 쓴 Rust 학습 글 모음입니다.")),
         "/questions" => Some(("Q&A 게시판", "질문과 답변을 누구나 볼 수 있는 공개 게시판입니다.")),
         "/questions/mine" => Some(("내 질문", "로그인한 사용자가 작성한 질문 목록입니다.")),
         "/questions/new" => Some(("질문 작성", "새 질문을 작성하는 화면입니다.")),

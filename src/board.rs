@@ -125,13 +125,37 @@ async fn page(auth: &Auth, jar: &CookieJar, title: &str, body: String) -> Respon
         .into_response()
 }
 
-// User content is untrusted: raw HTML is shown as text, images are dropped,
-// and only http(s)/mailto links keep their destination.
-fn markdown(text: &str) -> String {
+// User content is untrusted: raw HTML is shown as text, only images uploaded
+// through /software/images are kept, and only http(s)/mailto links keep their destination.
+pub(crate) fn markdown(text: &str) -> String {
+    render_markdown(text, Some(crate::software::is_local_image))
+}
+
+// `image_ok` decides which image URLs may be kept; None drops every image.
+pub(crate) fn render_markdown(text: &str, image_ok: Option<fn(&str) -> bool>) -> String {
+    let mut kept_images: Vec<bool> = Vec::new();
     let events = Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES)
         .filter_map(|event| match event {
             Event::Html(raw) | Event::InlineHtml(raw) => Some(Event::Text(raw)),
-            Event::Start(Tag::Image { .. }) | Event::End(TagEnd::Image) => None,
+            Event::Start(Tag::Image {
+                link_type,
+                dest_url,
+                title,
+                id,
+            }) => {
+                let keep = image_ok.is_some_and(|ok| ok(&dest_url));
+                kept_images.push(keep);
+                keep.then_some(Event::Start(Tag::Image {
+                    link_type,
+                    dest_url,
+                    title,
+                    id,
+                }))
+            }
+            Event::End(TagEnd::Image) => kept_images
+                .pop()
+                .unwrap_or(false)
+                .then_some(Event::End(TagEnd::Image)),
             Event::Start(Tag::Link {
                 link_type,
                 dest_url,
@@ -139,6 +163,11 @@ fn markdown(text: &str) -> String {
                 id,
             }) => {
                 let lower = dest_url.trim().to_ascii_lowercase();
+                if image_ok.is_some() && crate::software::is_local_attachment(&dest_url) {
+                    return Some(Event::Html(
+                        format!("<a class=\"attachment\" href=\"{}\">", escape(&dest_url)).into(),
+                    ));
+                }
                 let safe = ["http://", "https://", "mailto:"]
                     .iter()
                     .any(|scheme| lower.starts_with(scheme));
@@ -156,7 +185,7 @@ fn markdown(text: &str) -> String {
     out
 }
 
-fn hidden_csrf(user: &SessionUser) -> String {
+pub(crate) fn hidden_csrf(user: &SessionUser) -> String {
     format!(
         "<input type=\"hidden\" name=\"csrf\" value=\"{}\">",
         escape(&user.csrf)
@@ -334,7 +363,7 @@ async fn detail(
         body.push_str("</article>");
     }
     if let Some(user) = current.as_ref().filter(|u| u.is_admin) {
-        body.push_str(&format!("<section class=\"board-card\"><h2>답변 작성</h2><form class=\"board-form\" method=\"post\" action=\"/questions/{id}/answers\">{}<label for=\"answer\">답변</label><textarea id=\"answer\" name=\"body\" required maxlength=\"10000\"></textarea><button class=\"button\" type=\"submit\">답변 등록</button></form></section>", hidden_csrf(user)));
+        body.push_str(&format!("<section class=\"board-card\"><h2>답변 작성</h2><form class=\"board-form\" method=\"post\" action=\"/questions/{id}/answers\">{}<label for=\"answer\">답변</label><textarea id=\"answer\" name=\"body\" required maxlength=\"10000\" data-image-upload=\"/software/images\"></textarea><button class=\"button\" type=\"submit\">답변 등록</button></form></section>", hidden_csrf(user)));
     }
     Ok(page(&auth, &jar, "질문 상세 | CozySoft", body).await)
 }
@@ -349,7 +378,7 @@ fn question_form(
 ) -> String {
     let checked = if private { " checked" } else { "" };
     format!(
-        "<a href=\"/questions\">← 질문 목록</a><h1>{heading}</h1><p class=\"board-notice\">기본은 공개이며 누구나 볼 수 있습니다. 비공개로 설정하면 작성자와 관리자만 볼 수 있습니다. 개인정보는 작성하지 마세요.</p><form class=\"board-card board-form\" action=\"{action}\" method=\"post\">{}<label for=\"title\">제목</label><input id=\"title\" name=\"title\" required maxlength=\"200\" value=\"{}\"><label for=\"body\">내용 (마크다운 지원)</label><textarea id=\"body\" name=\"body\" required maxlength=\"10000\">{}</textarea><label class=\"check-row\"><input type=\"checkbox\" name=\"is_private\" value=\"1\"{checked}> 🔒 비공개 (작성자와 관리자만 볼 수 있음)</label><button class=\"button\" type=\"submit\">저장</button></form>",
+        "<a href=\"/questions\">← 질문 목록</a><h1>{heading}</h1><p class=\"board-notice\">기본은 공개이며 누구나 볼 수 있습니다. 비공개로 설정하면 작성자와 관리자만 볼 수 있습니다. 개인정보는 작성하지 마세요.</p><form class=\"board-card board-form\" action=\"{action}\" method=\"post\">{}<label for=\"title\">제목</label><input id=\"title\" name=\"title\" required maxlength=\"200\" value=\"{}\"><label for=\"body\">내용 (마크다운 지원)</label><textarea id=\"body\" name=\"body\" required maxlength=\"10000\" data-image-upload=\"/software/images\">{}</textarea><label class=\"check-row\"><input type=\"checkbox\" name=\"is_private\" value=\"1\"{checked}> 🔒 비공개 (작성자와 관리자만 볼 수 있음)</label><button class=\"button\" type=\"submit\">저장</button></form>",
         hidden_csrf(user),
         escape(title),
         escape(body)
@@ -515,7 +544,7 @@ async fn edit_answer(
     admin(&user)?;
     let text = find_answer(&auth, id, answer_id).await?;
     let body = format!(
-        "<a href=\"/questions/{id}\">← 질문으로</a><h1>답변 수정</h1><form class=\"board-card board-form\" method=\"post\" action=\"/questions/{id}/answers/{answer_id}/edit\">{}<label for=\"body\">답변</label><textarea id=\"body\" name=\"body\" required maxlength=\"10000\">{}</textarea><button class=\"button\" type=\"submit\">저장</button></form>",
+        "<a href=\"/questions/{id}\">← 질문으로</a><h1>답변 수정</h1><form class=\"board-card board-form\" method=\"post\" action=\"/questions/{id}/answers/{answer_id}/edit\">{}<label for=\"body\">답변</label><textarea id=\"body\" name=\"body\" required maxlength=\"10000\" data-image-upload=\"/software/images\">{}</textarea><button class=\"button\" type=\"submit\">저장</button></form>",
         hidden_csrf(&user),
         escape(&text)
     );
@@ -580,6 +609,8 @@ mod tests {
         assert!(!out.contains("javascript:"));
         assert!(!out.contains("<img"));
         assert!(out.contains("href=\"https://a.com\""));
+        let local = markdown(&format!("![s](/software/images/{}.png)", "c".repeat(32)));
+        assert!(local.contains("<img src=\"/software/images/"));
     }
 
     #[test]

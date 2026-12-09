@@ -243,6 +243,12 @@ impl Auth {
             sqlx::raw_sql(include_str!("../migrations/0001_init.sql"))
                 .execute(&mut *tx)
                 .await?;
+            sqlx::raw_sql(include_str!("../migrations/0003_software.sql"))
+                .execute(&mut *tx)
+                .await?;
+            sqlx::raw_sql(include_str!("../migrations/0004_blog.sql"))
+                .execute(&mut *tx)
+                .await?;
             let providers: Vec<&str> = self.admins.iter().map(|(provider, _)| provider.key()).collect();
             let subjects: Vec<&str> = self.admins.iter().map(|(_, subject)| subject.as_str()).collect();
             sqlx::query("UPDATE cozysoft_users u SET is_admin = EXISTS (SELECT 1 FROM unnest($1::text[], $2::text[]) AS a(provider, subject) WHERE a.provider = u.provider AND a.subject = u.provider_subject)")

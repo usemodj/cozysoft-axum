@@ -11,7 +11,9 @@ use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, html};
 use std::sync::Arc;
 
 mod auth;
+mod blog;
 mod board;
+mod software;
 mod stats;
 
 const README: &str = include_str!("../README.md");
@@ -27,6 +29,8 @@ fn app(auth: Arc<auth::Auth>) -> Router {
         .route("/assets/cozysoft-logo.svg", get(logo))
         .merge(auth::routes())
         .merge(board::routes())
+        .merge(blog::routes())
+        .merge(software::routes())
         .merge(stats::routes())
         .layer(middleware::from_fn_with_state(auth.clone(), stats::track))
         .with_state(auth)
@@ -280,7 +284,7 @@ fn render_layout(title: &str, auth_header: &str, content: &str) -> String {
   <header class="header">
     <div class="header-inner">
       <a class="brand" href="/" aria-label="CozySoft 홈"><img class="brand-logo" src="/assets/cozysoft-logo.svg" alt="" width="549" height="160"><span class="brand-light">/ RUST NOTES</span></a>
-      <nav aria-label="주 메뉴"><a href="/#sites">학습 사이트</a> <a href="/popular">인기 페이지</a> <a href="/questions">Q&amp;A</a></nav>
+      <nav aria-label="주 메뉴"><a href="/#sites">학습 사이트</a> <a href="/popular">인기 페이지</a> <a href="/software">소프트웨어</a> <a href="/blog">블로그</a> <a href="/questions">Q&amp;A</a></nav>
       <div class="auth-controls" aria-label="로그인">{auth_header}</div>
     </div>
   </header>
