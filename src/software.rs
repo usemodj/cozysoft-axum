@@ -19,6 +19,54 @@ use crate::board::{hidden_csrf, markdown};
 
 type SoftResult<T> = Result<T, Response>;
 
+#[derive(sqlx::FromRow)]
+struct SoftwareSummary {
+    id: i64,
+    name: String,
+    version: String,
+    platform: String,
+    size_bytes: i64,
+    download_count: i64,
+    author_name: String,
+    created_at: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct SoftwareEdit {
+    user_id: i64,
+    name: String,
+    version: String,
+    platform: String,
+    description: String,
+    file_name: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct SoftwareFile {
+    user_id: i64,
+    stored_name: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct SoftwareDetail {
+    user_id: i64,
+    name: String,
+    version: String,
+    platform: String,
+    description: String,
+    file_name: String,
+    size_bytes: i64,
+    download_count: i64,
+    author_name: String,
+    created_at: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct DownloadFile {
+    stored_name: String,
+    file_name: String,
+}
+
 const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 const UPLOAD_DIR: &str = "uploads";
@@ -83,6 +131,7 @@ fn image_mime(name: &str) -> Option<&'static str> {
         "jpg" => Some("image/jpeg"),
         "gif" => Some("image/gif"),
         "webp" => Some("image/webp"),
+        "svg" => Some("image/svg+xml"),
         _ => None,
     }
 }
@@ -97,9 +146,31 @@ fn image_extension(bytes: &[u8]) -> Option<&'static str> {
         Some("gif")
     } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         Some("webp")
+    } else if safe_svg(bytes) {
+        Some("svg")
     } else {
         None
     }
+}
+
+fn safe_svg(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let Ok(document) = roxmltree::Document::parse(text) else {
+        return false;
+    };
+    let root = document.root_element();
+    root.tag_name().name() == "svg"
+        && root.tag_name().namespace() == Some("http://www.w3.org/2000/svg")
+        && document.descendants().filter(|node| node.is_element()).all(|node| {
+            node.tag_name().namespace() == Some("http://www.w3.org/2000/svg")
+                && !matches!(node.tag_name().name(), "script" | "foreignObject")
+                && node.attributes().all(|attribute| {
+                    !attribute.name().to_ascii_lowercase().starts_with("on")
+                        && (attribute.name() != "href" || attribute.value().starts_with('#'))
+                })
+        })
 }
 
 fn error(status: StatusCode, message: &str) -> Response {
@@ -235,8 +306,8 @@ async fn list(
         "%{}%",
         q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
     );
-    let rows = sqlx::query_as::<_, (i64, String, String, String, i64, i64, String, String)>(
-        "SELECT s.id, s.name, s.version, s.platform, s.size_bytes, s.download_count, u.display_name, to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM cozysoft_software s JOIN cozysoft_users u ON u.id = s.user_id WHERE ($1 = '' OR s.name ILIKE $2 OR s.description ILIKE $2) AND ($3 = '' OR s.platform = $3) ORDER BY CASE WHEN $4 THEN s.download_count END DESC NULLS LAST, s.id DESC LIMIT 200",
+    let rows = sqlx::query_as::<_, SoftwareSummary>(
+        "SELECT s.id, s.name, s.version, s.platform, s.size_bytes, s.download_count, u.display_name AS author_name, to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS created_at FROM cozysoft_software s JOIN cozysoft_users u ON u.id = s.user_id WHERE ($1 = '' OR s.name ILIKE $2 OR s.description ILIKE $2) AND ($3 = '' OR s.platform = $3) ORDER BY CASE WHEN $4 THEN s.download_count END DESC NULLS LAST, s.id DESC LIMIT 200",
     )
     .bind(&q)
     .bind(&pattern)
@@ -256,9 +327,9 @@ async fn list(
     let mut body = format!(
         "<h1>소프트웨어</h1><p>누구나 목록을 볼 수 있고, 로그인한 사용자는 소프트웨어를 등록하고 내려받을 수 있습니다.</p>\
          <form class=\"board-form software-search\" method=\"get\" action=\"/software\">\
-         <input name=\"q\" value=\"{}\" maxlength=\"100\" placeholder=\"이름 또는 설명 검색\">\
-         <select name=\"platform\">{options}</select>\
-         <select name=\"sort\"><option value=\"\">최신순</option><option value=\"downloads\"{}>다운로드순</option></select>\
+         <input name=\"q\" value=\"{}\" maxlength=\"100\" placeholder=\"이름 또는 설명 검색\" aria-label=\"이름 또는 설명 검색\">\
+         <select name=\"platform\" aria-label=\"플랫폼\">{options}</select>\
+         <select name=\"sort\" aria-label=\"정렬\"><option value=\"\">최신순</option><option value=\"downloads\"{}>다운로드순</option></select>\
          <button class=\"button\" type=\"submit\">조회</button></form>",
         escape(&q),
         if popular { " selected" } else { "" },
@@ -271,20 +342,31 @@ async fn list(
     if rows.is_empty() {
         body.push_str("<div class=\"board-card\">조건에 맞는 소프트웨어가 없습니다.</div>");
     } else {
-        body.push_str("<div class=\"question-list\"><table class=\"software-table\"><thead><tr><th>이름</th><th>버전</th><th>플랫폼</th><th>크기</th><th>다운로드</th><th>등록자</th><th>등록일</th></tr></thead><tbody>");
-        for (id, name, version, platform, size, count, author, date) in rows {
-            body.push_str(&format!(
-                "<tr><td><a href=\"/software/{id}\">{}</a></td><td>{}</td><td>{}</td><td>{}</td><td>{count}</td><td>{}</td><td>{date}</td></tr>",
-                escape(&name),
-                escape(&version),
-                escape(&platform),
-                human_size(size),
-                escape(&author),
-            ));
+        body.push_str("<div class=\"software-list\">");
+        for software in rows {
+            body.push_str(&software_card(&software));
         }
-        body.push_str("</tbody></table></div>");
+        body.push_str("</div>");
     }
     Ok(page(&auth, &jar, "소프트웨어 | CozySoft", body).await)
+}
+
+fn software_card(software: &SoftwareSummary) -> String {
+    format!(
+        "<article class=\"software-card\"><h2><a href=\"/software/{}\">{}</a></h2>\
+         <dl class=\"software-meta\"><div><dt>버전</dt><dd>{}</dd></div>\
+         <div><dt>플랫폼</dt><dd>{}</dd></div><div><dt>크기</dt><dd>{}</dd></div>\
+         <div><dt>다운로드</dt><dd>{}회</dd></div><div><dt>등록자</dt><dd>{}</dd></div>\
+         <div><dt>등록일</dt><dd>{}</dd></div></dl></article>",
+        software.id,
+        escape(&software.name),
+        escape(&software.version),
+        escape(&software.platform),
+        human_size(software.size_bytes),
+        software.download_count,
+        escape(&software.author_name),
+        escape(&software.created_at),
+    )
 }
 
 struct FormValues<'a> {
@@ -520,8 +602,8 @@ async fn edit_form(
 ) -> SoftResult<Response> {
     let user = user(&auth, &jar).await?;
     auth.initialize().await.map_err(IntoResponse::into_response)?;
-    let (owner, name, version, platform, description, file_name) =
-        sqlx::query_as::<_, (i64, String, String, String, String, String)>(
+    let software =
+        sqlx::query_as::<_, SoftwareEdit>(
             "SELECT user_id, name, version, platform, description, file_name FROM cozysoft_software WHERE id = $1",
         )
         .bind(id)
@@ -529,13 +611,13 @@ async fn edit_form(
         .await
         .map_err(database)?
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "소프트웨어를 찾을 수 없습니다."))?;
-    ensure_can_manage(&user, owner)?;
+    ensure_can_manage(&user, software.user_id)?;
     let values = FormValues {
-        name: &name,
-        version: &version,
-        platform: &platform,
-        description: &description,
-        file_name: Some(&file_name),
+        name: &software.name,
+        version: &software.version,
+        platform: &software.platform,
+        description: &software.description,
+        file_name: Some(&software.file_name),
     };
     let body = software_form(&user, "소프트웨어 수정", &format!("/software/{id}/edit"), &values);
     Ok(page(&auth, &jar, "소프트웨어 수정 | CozySoft", body).await)
@@ -549,7 +631,7 @@ async fn update(
 ) -> SoftResult<Response> {
     let user = user(&auth, &jar).await?;
     auth.initialize().await.map_err(IntoResponse::into_response)?;
-    let (owner, old_stored) = sqlx::query_as::<_, (i64, String)>(
+    let file = sqlx::query_as::<_, SoftwareFile>(
         "SELECT user_id, stored_name FROM cozysoft_software WHERE id = $1",
     )
     .bind(id)
@@ -557,7 +639,7 @@ async fn update(
     .await
     .map_err(database)?
     .ok_or_else(|| error(StatusCode::NOT_FOUND, "소프트웨어를 찾을 수 없습니다."))?;
-    ensure_can_manage(&user, owner)?;
+    ensure_can_manage(&user, file.user_id)?;
     let submission = read_submission(&user, &mut multipart).await?;
     let result = match &submission.file {
         Some((file_name, stored, size)) => {
@@ -591,7 +673,7 @@ async fn update(
     match result {
         Ok(_) => {
             if submission.file.is_some() {
-                let _ = tokio::fs::remove_file(upload_path(&old_stored)).await;
+                let _ = tokio::fs::remove_file(upload_path(&file.stored_name)).await;
             }
             Ok(Redirect::to(&format!("/software/{id}")).into_response())
         }
@@ -611,31 +693,32 @@ async fn detail(
 ) -> SoftResult<Response> {
     let current = auth.session(&jar).await.map_err(IntoResponse::into_response)?;
     auth.initialize().await.map_err(IntoResponse::into_response)?;
-    let row = sqlx::query_as::<_, (i64, String, String, String, String, String, i64, i64, String, String)>(
-        "SELECT s.user_id, s.name, s.version, s.platform, s.description, s.file_name, s.size_bytes, s.download_count, u.display_name, to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM cozysoft_software s JOIN cozysoft_users u ON u.id = s.user_id WHERE s.id = $1",
+    let software = sqlx::query_as::<_, SoftwareDetail>(
+        "SELECT s.user_id, s.name, s.version, s.platform, s.description, s.file_name, s.size_bytes, s.download_count, u.display_name AS author_name, to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS created_at FROM cozysoft_software s JOIN cozysoft_users u ON u.id = s.user_id WHERE s.id = $1",
     )
     .bind(id)
     .fetch_optional(&auth.pool)
     .await
     .map_err(database)?
     .ok_or_else(|| error(StatusCode::NOT_FOUND, "소프트웨어를 찾을 수 없습니다."))?;
-    let (owner, name, version, platform, description, file_name, size, count, author, date) = row;
     let mut body = format!(
-        "<article class=\"board-card\"><h1>{} <small>{}</small></h1><div class=\"board-meta\">{} · {} · {} · 다운로드 {count}회 · {}님이 {date} 등록</div><div class=\"prose\">{}</div><p class=\"board-meta\">파일: {} ({})</p><div class=\"board-actions\">",
-        escape(&name),
-        escape(&version),
-        escape(&platform),
-        escape(&file_name),
-        human_size(size),
-        escape(&author),
-        markdown(&description),
-        escape(&file_name),
-        human_size(size),
+        "<article class=\"board-card\"><h1>{} <small>{}</small></h1><div class=\"board-meta\">{} · {} · {} · 다운로드 {}회 · {}님이 {} 등록</div><div class=\"prose\">{}</div><p class=\"board-meta\">파일: {} ({})</p><div class=\"board-actions\">",
+        escape(&software.name),
+        escape(&software.version),
+        escape(&software.platform),
+        escape(&software.file_name),
+        human_size(software.size_bytes),
+        software.download_count,
+        escape(&software.author_name),
+        escape(&software.created_at),
+        markdown(&software.description),
+        escape(&software.file_name),
+        human_size(software.size_bytes),
     );
     match &current {
         Some(user) => {
             body.push_str(&format!("<a class=\"button\" href=\"/software/{id}/download\">다운로드</a>"));
-            if user.is_admin || user.id == owner {
+            if user.is_admin || user.id == software.user_id {
                 body.push_str(&format!("<a class=\"button\" href=\"/software/{id}/edit\">수정</a>"));
                 body.push_str(&format!(
                     "<form method=\"post\" action=\"/software/{id}/delete\" onsubmit=\"return confirm('삭제할까요?')\">{}<button class=\"button\" type=\"submit\">삭제</button></form>",
@@ -646,7 +729,13 @@ async fn detail(
         None => body.push_str("<span>다운로드하려면 <a href=\"/\">홈</a>에서 로그인해 주세요.</span>"),
     }
     body.push_str("</div></article><p><a href=\"/software\">← 목록</a></p>");
-    Ok(page(&auth, &jar, &format!("{} | CozySoft", name), body).await)
+    Ok(page(
+        &auth,
+        &jar,
+        &format!("{} | CozySoft", software.name),
+        body,
+    )
+    .await)
 }
 
 async fn download(
@@ -656,7 +745,7 @@ async fn download(
 ) -> SoftResult<Response> {
     user(&auth, &jar).await?;
     auth.initialize().await.map_err(IntoResponse::into_response)?;
-    let (stored, file_name) = sqlx::query_as::<_, (String, String)>(
+    let download = sqlx::query_as::<_, DownloadFile>(
         "SELECT stored_name, file_name FROM cozysoft_software WHERE id = $1",
     )
     .bind(id)
@@ -664,7 +753,7 @@ async fn download(
     .await
     .map_err(database)?
     .ok_or_else(|| error(StatusCode::NOT_FOUND, "소프트웨어를 찾을 수 없습니다."))?;
-    let file = tokio::fs::File::open(upload_path(&stored))
+    let file = tokio::fs::File::open(upload_path(&download.stored_name))
         .await
         .map_err(|_| error(StatusCode::NOT_FOUND, "파일을 찾을 수 없습니다."))?;
     let length = file.metadata().await.map(|m| m.len()).ok();
@@ -678,7 +767,7 @@ async fn download(
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Ok(value) = HeaderValue::from_str(&content_disposition(&file_name)) {
+    if let Ok(value) = HeaderValue::from_str(&content_disposition(&download.file_name)) {
         headers.insert(header::CONTENT_DISPOSITION, value);
     }
     if let Some(length) = length {
@@ -725,7 +814,7 @@ async fn upload_image(
         return Err(bad("이미지는 5MB 이하여야 합니다."));
     }
     let ext = image_extension(&bytes)
-        .ok_or_else(|| bad("PNG, JPEG, GIF, WebP 이미지만 올릴 수 있습니다."))?;
+        .ok_or_else(|| bad("PNG, JPEG, GIF, WebP 또는 안전한 SVG 이미지만 올릴 수 있습니다. SVG의 스크립트와 외부 참조는 허용되지 않습니다."))?;
     let name = format!("{:032x}.{ext}", rand::random::<u128>());
     tokio::fs::create_dir_all(IMAGE_DIR)
         .await
@@ -840,7 +929,7 @@ async fn show_image(Path(name): Path<String>) -> SoftResult<Response> {
             (header::CONTENT_TYPE, mime),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             (header::CACHE_CONTROL, "public, max-age=86400"),
-            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox"),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; sandbox"),
         ],
         data,
     )
@@ -875,6 +964,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn software_cards_keep_details_and_escape_user_content() {
+        let html = software_card(&SoftwareSummary {
+            id: 42,
+            name: "<script>long software name</script>".into(),
+            version: "1.0".into(),
+            platform: "Linux".into(),
+            size_bytes: 1536,
+            download_count: 7,
+            author_name: "A & B".into(),
+            created_at: "2026-12-13".into(),
+        });
+        assert!(html.contains("<article class=\"software-card\">"));
+        assert!(html.contains("href=\"/software/42\""));
+        assert!(html.contains("&lt;script&gt;") && !html.contains("<script>"));
+        assert!(html.contains("<dt>버전</dt><dd>1.0</dd>"));
+        assert!(html.contains("<dt>플랫폼</dt><dd>Linux</dd>"));
+        assert!(html.contains("<dt>크기</dt><dd>1.5 KB</dd>"));
+        assert!(html.contains("<dt>다운로드</dt><dd>7회</dd>"));
+        assert!(html.contains("<dt>등록자</dt><dd>A &amp; B</dd>"));
+        assert!(html.contains("<dt>등록일</dt><dd>2026-12-13</dd>"));
+    }
+
+    #[test]
     fn file_names_are_sanitized() {
         assert_eq!(sanitize_file_name("../../etc/passwd"), "passwd");
         assert_eq!(sanitize_file_name("C:\\tmp\\a\"b.exe"), "ab.exe");
@@ -904,6 +1016,25 @@ mod tests {
     }
 
     #[test]
+    fn svg_requires_valid_xml_and_rejects_active_content() {
+        let svg = br##"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><style>rect { fill: red; }</style><defs><rect id="shape" width="10" height="10"/></defs><use href="#shape"/></svg>"##;
+        assert_eq!(image_extension(svg), Some("svg"));
+        for content in [
+            "<script>alert(1)</script>",
+            "<rect onload=\"alert(1)\"/>",
+            "<foreignObject/>",
+            "<use href=\"https://example.com/a.svg#shape\"/>",
+            "<use href=\"javascript:alert(1)\"/>",
+        ] {
+            let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\">{content}</svg>");
+            assert_eq!(image_extension(svg.as_bytes()), None, "{content}");
+        }
+        assert!(!safe_svg(b"<svg/>"));
+        assert!(!safe_svg(b"<svg xmlns=\"http://www.w3.org/2000/svg\">"));
+        assert!(!safe_svg(br#"<!DOCTYPE svg [<!ENTITY x "text">]><svg xmlns="http://www.w3.org/2000/svg">&x;</svg>"#));
+    }
+
+    #[test]
     fn attachments_render_as_cards_only_when_local() {
         let id = "d".repeat(32);
         let url = format!("/software/attachments/{id}/%EB%AC%B8%EC%84%9C.pdf");
@@ -924,7 +1055,7 @@ mod tests {
         assert!(is_local_image(&good));
         assert!(!is_local_image("https://evil.example/x.png"));
         assert!(!is_local_image("/software/images/../../etc/passwd"));
-        assert!(!is_local_image(&format!("/software/images/{}.svg", "a".repeat(32))));
+        assert!(is_local_image(&format!("/software/images/{}.svg", "a".repeat(32))));
         assert!(!is_local_image("/software/images/short.png"));
     }
 

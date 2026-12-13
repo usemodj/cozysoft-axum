@@ -157,6 +157,16 @@ pub(crate) struct SessionUser {
     pub is_admin: bool,
 }
 
+#[derive(sqlx::FromRow)]
+struct SessionRecord {
+    id: i64,
+    display_name: String,
+    csrf_token: String,
+    is_admin: bool,
+    provider: String,
+    provider_subject: String,
+}
+
 fn credentials(prefix: &str) -> Result<Option<Credentials>, Box<dyn std::error::Error>> {
     fn read(key: &str) -> Result<Option<String>, std::env::VarError> {
         match env::var(key) {
@@ -353,17 +363,15 @@ impl Auth {
             return Ok(None);
         }
         self.initialize().await?;
-        let row = sqlx::query_as::<_, (i64, String, String, bool, String, String)>(
+        let row = sqlx::query_as::<_, SessionRecord>(
             "SELECT u.id, u.display_name, s.csrf_token, u.is_admin, u.provider, u.provider_subject FROM cozysoft_sessions s JOIN cozysoft_users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now()"
         ).bind(digest(token)).fetch_optional(&self.pool).await.map_err(|error| internal("Session lookup failed", error))?;
-        Ok(row.map(
-            |(id, name, csrf, is_admin, provider, subject)| SessionUser {
-                id,
-                name,
-                csrf,
-                is_admin: is_admin && self.is_configured_admin(&provider, &subject),
-            },
-        ))
+        Ok(row.map(|record| SessionUser {
+                id: record.id,
+                name: record.display_name,
+                csrf: record.csrf_token,
+                is_admin: record.is_admin && self.is_configured_admin(&record.provider, &record.provider_subject),
+            }))
     }
 }
 
@@ -522,10 +530,10 @@ async fn finish_login(
         .filter(|c| valid_token(c.value()))
         .ok_or_else(|| AuthError::bad_request("로그인 요청이 만료되었거나 브라우저가 다릅니다."))?;
     auth.initialize().await?;
-    let verifier = sqlx::query_as::<_, (String,)>("DELETE FROM cozysoft_oauth_flows WHERE state_hash = $1 AND cookie_hash = $2 AND provider = $3 AND expires_at > now() RETURNING verifier")
+    let verifier = sqlx::query_scalar::<_, String>("DELETE FROM cozysoft_oauth_flows WHERE state_hash = $1 AND cookie_hash = $2 AND provider = $3 AND expires_at > now() RETURNING verifier")
         .bind(digest(&state)).bind(digest(cookie.value())).bind(provider.key())
         .fetch_optional(&auth.pool).await.map_err(|error| internal("OAuth state validation failed", error))?
-        .ok_or_else(|| AuthError::bad_request("로그인 요청이 만료되었거나 이미 사용되었습니다."))?.0;
+        .ok_or_else(|| AuthError::bad_request("로그인 요청이 만료되었거나 이미 사용되었습니다."))?;
     if query.error.is_some() {
         return Err(AuthError::bad_request(
             "로그인이 취소되었거나 제공자 인증에 실패했습니다.",
@@ -624,7 +632,7 @@ async fn finish_login(
         .await
         .map_err(|error| internal("Session transaction failed", error))?;
     let is_admin = auth.is_configured_admin(provider.key(), &subject);
-    let (user_id,) = sqlx::query_as::<_, (i64,)>("INSERT INTO cozysoft_users (provider, provider_subject, display_name, is_admin, email) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (provider, provider_subject) DO UPDATE SET display_name = EXCLUDED.display_name, is_admin = EXCLUDED.is_admin, email = COALESCE(EXCLUDED.email, cozysoft_users.email) RETURNING id")
+    let user_id = sqlx::query_scalar::<_, i64>("INSERT INTO cozysoft_users (provider, provider_subject, display_name, is_admin, email) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (provider, provider_subject) DO UPDATE SET display_name = EXCLUDED.display_name, is_admin = EXCLUDED.is_admin, email = COALESCE(EXCLUDED.email, cozysoft_users.email) RETURNING id")
         .bind(provider.key()).bind(subject).bind(name).bind(is_admin).bind(email).fetch_one(&mut *tx).await.map_err(|error| internal("User update failed", error))?;
     if let Some(old) = jar.get(SESSION_COOKIE).filter(|c| valid_token(c.value())) {
         sqlx::query("DELETE FROM cozysoft_sessions WHERE token_hash = $1")

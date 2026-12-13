@@ -320,9 +320,52 @@ fn message(status: StatusCode, text: &str) -> Response {
 }
 
 struct Summary {
-    today: (i64, i64),
-    week: (i64, i64),
-    range: (i64, i64),
+    today: TrafficCount,
+    week: TrafficCount,
+    range: TrafficCount,
+}
+
+#[derive(sqlx::FromRow)]
+struct TrafficCount {
+    views: i64,
+    visitors: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct TrafficTotals {
+    today_views: i64,
+    today_visitors: i64,
+    week_views: i64,
+    week_visitors: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct DailyStat {
+    date: String,
+    views: i64,
+    visitors: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct PageStat {
+    site: String,
+    path: String,
+    views: i64,
+    visitors: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct SiteStat {
+    site: String,
+    views: i64,
+    visitors: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct CommunityCounts {
+    users: i64,
+    questions: i64,
+    answers: i64,
 }
 
 async fn require_admin(auth: &Auth, jar: &CookieJar) -> Option<Response> {
@@ -371,32 +414,38 @@ async fn load(auth: &Auth, days: i32, site: &str) -> Result<String, sqlx::Error>
     }
 
     // An empty site means all sites.
-    let totals = sqlx::query_as::<_, (i64, i64, i64, i64)>(sqlx::AssertSqlSafe(format!(
+    let totals = sqlx::query_as::<_, TrafficTotals>(sqlx::AssertSqlSafe(format!(
         "SELECT
-            count(*) FILTER (WHERE (created_at AT TIME ZONE 'Asia/Seoul')::date = {TODAY}),
-            count(DISTINCT visitor) FILTER (WHERE (created_at AT TIME ZONE 'Asia/Seoul')::date = {TODAY}),
-            count(*) FILTER (WHERE created_at >= now() - interval '7 days'),
-            count(DISTINCT visitor) FILTER (WHERE created_at >= now() - interval '7 days')
+            count(*) FILTER (WHERE (created_at AT TIME ZONE 'Asia/Seoul')::date = {TODAY}) AS today_views,
+            count(DISTINCT visitor) FILTER (WHERE (created_at AT TIME ZONE 'Asia/Seoul')::date = {TODAY}) AS today_visitors,
+            count(*) FILTER (WHERE created_at >= now() - interval '7 days') AS week_views,
+            count(DISTINCT visitor) FILTER (WHERE created_at >= now() - interval '7 days') AS week_visitors
          FROM cozysoft_page_views WHERE created_at >= now() - interval '8 days' AND ($1::text = '' OR site = $1)"
     )))
     .bind(site)
     .fetch_one(&auth.pool)
     .await?;
-    let range = sqlx::query_as::<_, (i64, i64)>(sqlx::AssertSqlSafe(format!(
-        "SELECT count(*), count(DISTINCT visitor) FROM cozysoft_page_views WHERE created_at >= {SINCE} AND ($2::text = '' OR site = $2)"
+    let range = sqlx::query_as::<_, TrafficCount>(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) AS views, count(DISTINCT visitor) AS visitors FROM cozysoft_page_views WHERE created_at >= {SINCE} AND ($2::text = '' OR site = $2)"
     )))
     .bind(days)
     .bind(site)
     .fetch_one(&auth.pool)
     .await?;
     let summary = Summary {
-        today: (totals.0, totals.1),
-        week: (totals.2, totals.3),
+        today: TrafficCount {
+            views: totals.today_views,
+            visitors: totals.today_visitors,
+        },
+        week: TrafficCount {
+            views: totals.week_views,
+            visitors: totals.week_visitors,
+        },
         range,
     };
 
-    let daily = sqlx::query_as::<_, (String, i64, i64)>(sqlx::AssertSqlSafe(format!(
-        "SELECT to_char(d::date, 'MM-DD'), COALESCE(v.views, 0)::bigint, COALESCE(v.visitors, 0)::bigint
+    let daily = sqlx::query_as::<_, DailyStat>(sqlx::AssertSqlSafe(format!(
+        "SELECT to_char(d::date, 'MM-DD') AS date, COALESCE(v.views, 0)::bigint AS views, COALESCE(v.visitors, 0)::bigint AS visitors
          FROM generate_series({TODAY} - ($1::int - 1), {TODAY}, interval '1 day') d
          LEFT JOIN (
             SELECT (created_at AT TIME ZONE 'Asia/Seoul')::date AS day, count(*) AS views, count(DISTINCT visitor) AS visitors
@@ -409,8 +458,8 @@ async fn load(auth: &Auth, days: i32, site: &str) -> Result<String, sqlx::Error>
     .fetch_all(&auth.pool)
     .await?;
 
-    let pages = sqlx::query_as::<_, (String, String, i64, i64)>(sqlx::AssertSqlSafe(format!(
-        "SELECT site, path, count(*), count(DISTINCT visitor) FROM cozysoft_page_views
+    let pages = sqlx::query_as::<_, PageStat>(sqlx::AssertSqlSafe(format!(
+        "SELECT site, path, count(*) AS views, count(DISTINCT visitor) AS visitors FROM cozysoft_page_views
          WHERE created_at >= {SINCE} AND ($2::text = '' OR site = $2) GROUP BY site, path ORDER BY 3 DESC, site, path LIMIT 10"
     )))
     .bind(days)
@@ -418,21 +467,29 @@ async fn load(auth: &Auth, days: i32, site: &str) -> Result<String, sqlx::Error>
     .fetch_all(&auth.pool)
     .await?;
 
-    let sites = sqlx::query_as::<_, (String, i64, i64)>(sqlx::AssertSqlSafe(format!(
-        "SELECT site, count(*), count(DISTINCT visitor) FROM cozysoft_page_views
+    let sites = sqlx::query_as::<_, SiteStat>(sqlx::AssertSqlSafe(format!(
+        "SELECT site, count(*) AS views, count(DISTINCT visitor) AS visitors FROM cozysoft_page_views
          WHERE created_at >= {SINCE} GROUP BY site ORDER BY 2 DESC, site"
     )))
     .bind(days)
     .fetch_all(&auth.pool)
     .await?;
 
-    let community = sqlx::query_as::<_, (i64, i64, i64)>(
-        "SELECT (SELECT count(*) FROM cozysoft_users), (SELECT count(*) FROM cozysoft_questions), (SELECT count(*) FROM cozysoft_answers)",
+    let community = sqlx::query_as::<_, CommunityCounts>(
+        "SELECT (SELECT count(*) FROM cozysoft_users) AS users, (SELECT count(*) FROM cozysoft_questions) AS questions, (SELECT count(*) FROM cozysoft_answers) AS answers",
     )
     .fetch_one(&auth.pool)
     .await?;
 
-    Ok(render(&View { days, site, summary: &summary, daily: &daily, pages: &pages, sites: &sites, community }))
+    Ok(render(&View {
+        days,
+        site,
+        summary: &summary,
+        daily: &daily,
+        pages: &pages,
+        sites: &sites,
+        community: &community,
+    }))
 }
 
 // The scheme of linked pages follows this server's SITE_URL (http locally, https in production).
@@ -471,6 +528,23 @@ struct PopularPage {
     summary: String,
     views: i64,
     visitors: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct PopularPageRecord {
+    site: String,
+    path: String,
+    views: i64,
+    visitors: i64,
+    title: Option<String>,
+    summary: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct QuestionSummary {
+    id: i64,
+    title: String,
+    body: String,
 }
 
 async fn popular(
@@ -512,7 +586,7 @@ async fn load_popular(auth: &Auth, site: &str, public: bool) -> Result<String, s
         return Err(sqlx::Error::PoolClosed);
     }
 
-    let rows = sqlx::query_as::<_, (String, String, i64, i64, Option<String>, Option<String>)>(sqlx::AssertSqlSafe(format!(
+    let rows = sqlx::query_as::<_, PopularPageRecord>(sqlx::AssertSqlSafe(format!(
         "SELECT v.site, v.path, v.views, v.visitors, m.title, m.summary
          FROM (
             SELECT site, path, count(*) AS views, count(DISTINCT visitor) AS visitors FROM cozysoft_page_views
@@ -530,28 +604,41 @@ async fn load_popular(auth: &Auth, site: &str, public: bool) -> Result<String, s
     // This site's question pages are summarized from the board itself.
     let ids: Vec<i64> = rows
         .iter()
-        .filter(|row| row.0 == main_site())
-        .filter_map(|row| question_id(&row.1))
+        .filter(|row| row.site == main_site())
+        .filter_map(|row| question_id(&row.path))
         .collect();
-    let questions: HashMap<i64, (String, String)> = sqlx::query_as::<_, (i64, String, String)>(
-        "SELECT id, title, left(body, 600) FROM cozysoft_questions WHERE id = ANY($1)",
+    let questions: HashMap<i64, QuestionSummary> = sqlx::query_as::<_, QuestionSummary>(
+        "SELECT id, title, left(body, 600) AS body FROM cozysoft_questions WHERE id = ANY($1)",
     )
     .bind(&ids)
     .fetch_all(&auth.pool)
     .await?
     .into_iter()
-    .map(|(id, title, body)| (id, (title, clean(&body, MAX_SUMMARY))))
+    .map(|question| (question.id, question))
     .collect();
 
     let pages: Vec<PopularPage> = rows
         .into_iter()
-        .map(|(page_site, path, views, visitors, title, summary)| {
+        .map(|record| {
+            let PopularPageRecord {
+                site: page_site,
+                path,
+                views,
+                visitors,
+                title,
+                summary,
+            } = record;
             let (title, summary) = if page_site == main_site() {
                 match (main_page_info(&path), question_id(&path)) {
                     (Some((title, summary)), _) => (title.to_owned(), summary.to_owned()),
                     (None, Some(id)) => questions
                         .get(&id)
-                        .cloned()
+                        .map(|question| {
+                            (
+                                question.title.clone(),
+                                clean(&question.body, MAX_SUMMARY),
+                            )
+                        })
                         .unwrap_or_else(|| ("삭제되었거나 없는 질문".to_owned(), String::new())),
                     (None, None) => (title.unwrap_or_else(|| path.clone()), summary.unwrap_or_default()),
                 }
@@ -562,8 +649,8 @@ async fn load_popular(auth: &Auth, site: &str, public: bool) -> Result<String, s
         })
         .collect();
 
-    let sites = sqlx::query_as::<_, (String, i64, i64)>(sqlx::AssertSqlSafe(format!(
-        "SELECT site, count(*), count(DISTINCT visitor) FROM cozysoft_page_views
+    let sites = sqlx::query_as::<_, SiteStat>(sqlx::AssertSqlSafe(format!(
+        "SELECT site, count(*) AS views, count(DISTINCT visitor) AS visitors FROM cozysoft_page_views
          WHERE created_at >= {SINCE} GROUP BY site ORDER BY 2 DESC, site"
     )))
     .bind(POPULAR_DAYS)
@@ -577,20 +664,20 @@ async fn load_popular(auth: &Auth, site: &str, public: bool) -> Result<String, s
 fn render_popular(
     site: &str,
     pages: &[PopularPage],
-    sites: &[(String, i64, i64)],
+    sites: &[SiteStat],
     scheme: &str,
     public: bool,
 ) -> String {
     let base = if public { "/popular" } else { "/admin/stats/popular" };
     let all_current = if site.is_empty() { " aria-current=\"page\"" } else { "" };
     let mut site_tabs = format!("<a href=\"{base}\"{all_current}>전체</a>");
-    for (name, views, visitors) in sites {
-        let current = if name == site { " aria-current=\"page\"" } else { "" };
-        let hint = if public { format!("조회 {views}회") } else { format!("조회 {views}회 · 방문자 {visitors}명") };
+    for stats in sites {
+        let current = if stats.site == site { " aria-current=\"page\"" } else { "" };
+        let hint = if public { format!("조회 {}회", stats.views) } else { format!("조회 {}회 · 방문자 {}명", stats.views, stats.visitors) };
         site_tabs.push_str(&format!(
             "<a href=\"{base}?site={}\"{current} title=\"{hint}\">{}</a>",
-            query_value(name),
-            escape(name)
+            query_value(&stats.site),
+            escape(&stats.site)
         ));
     }
     let (eyebrow, screen_tabs) = if public {
@@ -647,10 +734,10 @@ struct View<'a> {
     days: i32,
     site: &'a str,
     summary: &'a Summary,
-    daily: &'a [(String, i64, i64)],
-    pages: &'a [(String, String, i64, i64)],
-    sites: &'a [(String, i64, i64)],
-    community: (i64, i64, i64),
+    daily: &'a [DailyStat],
+    pages: &'a [PageStat],
+    sites: &'a [SiteStat],
+    community: &'a CommunityCounts,
 }
 
 fn query_value(value: &str) -> String {
@@ -679,13 +766,15 @@ fn render(view: &View) -> String {
     let all_current = if site.is_empty() { " aria-current=\"page\"" } else { "" };
     let mut site_tabs = format!("<a href=\"/admin/stats?days={days}\"{all_current}>전체</a>");
     let mut known = false;
-    for (name, views, visitors) in sites.iter() {
-        known |= name == site;
-        let current = if name == site { " aria-current=\"page\"" } else { "" };
+    for stats in sites.iter() {
+        known |= stats.site.as_str() == *site;
+        let current = if stats.site.as_str() == *site { " aria-current=\"page\"" } else { "" };
         site_tabs.push_str(&format!(
-            "<a href=\"/admin/stats?days={days}&amp;site={}\"{current} title=\"조회 {views}회 · 방문자 {visitors}명\">{}</a>",
-            query_value(name),
-            escape(name)
+            "<a href=\"/admin/stats?days={days}&amp;site={}\"{current} title=\"조회 {}회 · 방문자 {}명\">{}</a>",
+            query_value(&stats.site),
+            stats.views,
+            stats.visitors,
+            escape(&stats.site)
         ));
     }
     if !site.is_empty() && !known {
@@ -697,28 +786,35 @@ fn render(view: &View) -> String {
     } else {
         sites
             .iter()
-            .map(|(name, views, visitors)| {
+            .map(|stats| {
                 format!(
-                    "<tr><td><a href=\"/admin/stats?days={days}&amp;site={}\">{}</a></td><td>{views}</td><td>{visitors}</td></tr>",
-                    query_value(name),
-                    escape(name)
+                    "<tr><td><a href=\"/admin/stats?days={days}&amp;site={}\">{}</a></td><td>{}</td><td>{}</td></tr>",
+                    query_value(&stats.site),
+                    escape(&stats.site),
+                    stats.views,
+                    stats.visitors
                 )
             })
             .collect()
     };
 
-    let max = daily.iter().map(|day| day.1).max().unwrap_or(0).max(1);
+    let max = daily.iter().map(|day| day.views).max().unwrap_or(0).max(1);
     let bars: String = daily
         .iter()
-        .map(|(date, views, visitors)| {
-            let height = if *views == 0 { 1 } else { (views * 100 / max).max(3) };
+        .map(|day| {
+            let height = if day.views == 0 {
+                1
+            } else {
+                (day.views * 100 / max).max(3)
+            };
             format!(
-                "<div class=\"bar\" title=\"{date}: 조회 {views}회 · 방문자 {visitors}명\" style=\"height:{height}%\"></div>"
+                "<div class=\"bar\" title=\"{}: 조회 {}회 · 방문자 {}명\" style=\"height:{height}%\"></div>",
+                day.date, day.views, day.visitors
             )
         })
         .collect();
-    let first = daily.first().map(|day| day.0.as_str()).unwrap_or("");
-    let last = daily.last().map(|day| day.0.as_str()).unwrap_or("");
+    let first = daily.first().map(|day| day.date.as_str()).unwrap_or("");
+    let last = daily.last().map(|day| day.date.as_str()).unwrap_or("");
 
     let rows: String = if pages.is_empty() {
         "<tr><td colspan=\"4\" class=\"empty\">아직 기록된 방문이 없습니다.</td></tr>".to_owned()
@@ -726,21 +822,30 @@ fn render(view: &View) -> String {
         pages
             .iter()
             .enumerate()
-            .map(|(index, (page_site, path, views, visitors))| {
+            .map(|(index, page)| {
                 let label = if site.is_empty() {
-                    format!("<span class=\"stat-site\">{}</span><code>{}</code>", escape(page_site), escape(path))
+                    format!(
+                        "<span class=\"stat-site\">{}</span><code>{}</code>",
+                        escape(&page.site),
+                        escape(&page.path)
+                    )
                 } else {
-                    format!("<code>{}</code>", escape(path))
+                    format!("<code>{}</code>", escape(&page.path))
                 };
-                format!("<tr><td>{}</td><td>{label}</td><td>{views}</td><td>{visitors}</td></tr>", index + 1)
+                format!(
+                    "<tr><td>{}</td><td>{label}</td><td>{}</td><td>{}</td></tr>",
+                    index + 1,
+                    page.views,
+                    page.visitors
+                )
             })
             .collect()
     };
 
-    let card = |label: &str, value: (i64, i64)| {
+    let card = |label: &str, value: &TrafficCount| {
         format!(
             "<div class=\"stat-card\"><span>{label}</span><strong>{}</strong><small>방문자 {}명</small></div>",
-            value.0, value.1
+            value.views, value.visitors
         )
     };
     let scope = if site.is_empty() { "모든 사이트".to_owned() } else { escape(site) };
@@ -763,12 +868,12 @@ fn render(view: &View) -> String {
   <section class="board-card"><h2>인기 페이지 (최근 {days}일) <a class="more-link" href="/admin/stats/popular">요약과 링크 보기 →</a></h2>
     <table class="stat-table"><thead><tr><th>#</th><th>경로</th><th>조회</th><th>방문자</th></tr></thead><tbody>{rows}</tbody></table></section>
 </main>"#,
-        today = card("오늘", summary.today),
-        week = card("최근 7일", summary.week),
-        range = card(&format!("최근 {days}일"), summary.range),
-        members = community.0,
-        questions = community.1,
-        answers = community.2,
+        today = card("오늘", &summary.today),
+        week = card("최근 7일", &summary.week),
+        range = card(&format!("최근 {days}일"), &summary.range),
+        members = community.users,
+        questions = community.questions,
+        answers = community.answers,
     )
 }
 
@@ -796,9 +901,14 @@ mod tests {
             views: 7,
             visitors: 3,
         }];
-        let html = render_popular("", &pages, &[("rust.cozysoft.kr".into(), 7, 3)], "https", false);
+        let sites = [SiteStat {
+            site: "rust.cozysoft.kr".into(),
+            views: 7,
+            visitors: 3,
+        }];
+        let html = render_popular("", &pages, &sites, "https", false);
         assert!(html.contains("방문자 3명"));
-        let public = render_popular("", &pages, &[("rust.cozysoft.kr".into(), 7, 3)], "https", true);
+        let public = render_popular("", &pages, &sites, "https", true);
         assert!(!public.contains("방문자") && !public.contains("ADMIN") && !public.contains("/admin"));
         assert!(html.contains("href=\"https://rust.cozysoft.kr/docs/a\""));
         assert!(html.contains("&lt;b&gt;제목"));
@@ -854,16 +964,54 @@ mod tests {
 
     #[test]
     fn dashboard_escapes_input_and_scales_bars() {
-        let summary = Summary { today: (1, 1), week: (2, 2), range: (3, 3) };
-        let daily = vec![("12-01".to_owned(), 0, 0), ("12-02".to_owned(), 4, 2)];
-        let pages = vec![("algo.cozysoft.kr".to_owned(), "/q/<script>".to_owned(), 4, 2)];
-        let sites = vec![("algo.cozysoft.kr".to_owned(), 4, 2)];
-        let all = render(&View { days: 30, site: "", summary: &summary, daily: &daily, pages: &pages, sites: &sites, community: (5, 6, 7) });
+        let summary = Summary {
+            today: TrafficCount {
+                views: 1,
+                visitors: 1,
+            },
+            week: TrafficCount {
+                views: 2,
+                visitors: 2,
+            },
+            range: TrafficCount {
+                views: 3,
+                visitors: 3,
+            },
+        };
+        let daily = vec![
+            DailyStat {
+                date: "12-01".to_owned(),
+                views: 0,
+                visitors: 0,
+            },
+            DailyStat {
+                date: "12-02".to_owned(),
+                views: 4,
+                visitors: 2,
+            },
+        ];
+        let pages = vec![PageStat {
+            site: "algo.cozysoft.kr".to_owned(),
+            path: "/q/<script>".to_owned(),
+            views: 4,
+            visitors: 2,
+        }];
+        let sites = vec![SiteStat {
+            site: "algo.cozysoft.kr".to_owned(),
+            views: 4,
+            visitors: 2,
+        }];
+        let community = CommunityCounts {
+            users: 5,
+            questions: 6,
+            answers: 7,
+        };
+        let all = render(&View { days: 30, site: "", summary: &summary, daily: &daily, pages: &pages, sites: &sites, community: &community });
         assert!(all.contains("&lt;script&gt;") && !all.contains("<script>"));
         assert!(all.contains("height:100%") && all.contains("height:1%"));
         assert!(all.contains("aria-current=\"page\">30일"));
         assert!(all.contains("<span class=\"stat-site\">algo.cozysoft.kr</span>"));
-        let one = render(&View { days: 7, site: "algo.cozysoft.kr", summary: &summary, daily: &daily, pages: &pages, sites: &sites, community: (5, 6, 7) });
+        let one = render(&View { days: 7, site: "algo.cozysoft.kr", summary: &summary, daily: &daily, pages: &pages, sites: &sites, community: &community });
         assert!(one.contains("site=algo.cozysoft.kr\" aria-current=\"page\""));
         assert!(!one.contains("stat-site"));
     }

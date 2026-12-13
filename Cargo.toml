@@ -11,9 +11,10 @@ dotenvy = "0.15"
 pulldown-cmark = "0.13"
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
-sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls"] }
+sqlx = { version = "0.9", default-features = false, features = ["derive", "postgres", "runtime-tokio", "tls-rustls"] }
 subtle = "2"
 time = "0.3"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "fs", "io-util"] }

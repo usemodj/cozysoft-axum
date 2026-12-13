@@ -4,7 +4,7 @@
   /* ---------- Markdown -> DOM (only a safe subset of tags is ever produced) ---------- */
 
   var SAFE_LINK = /^(https?:\/\/|mailto:)/i;
-  var SAFE_IMAGE = /^\/software\/images\/[0-9a-f]{32}\.(png|jpg|gif|webp)$/;
+  var SAFE_IMAGE = /^\/software\/images\/[0-9a-f]{32}\.(png|jpg|gif|webp|svg)$/;
   var EXTERNAL_IMAGE = /^https:\/\/[^\s"<>()]+$/;
   var externalImages = false; // set per editor (data-external-images) before converting
 
@@ -348,6 +348,11 @@
 
   // Large screenshots are scaled down and re-encoded (WebP keeps transparency) before upload.
   function shrinkImage(file) {
+    if (file.type === "image/svg+xml" || /\.svg$/i.test(file.name)) {
+      return file.size <= MAX_IMAGE
+        ? Promise.resolve(file)
+        : Promise.reject(new Error("SVG 이미지는 5MB 이하여야 합니다."));
+    }
     if (file.size <= MAX_IMAGE - 64 * 1024 || file.type === "image/gif") return Promise.resolve(file);
     return new Promise(function (resolve, reject) {
       var url = URL.createObjectURL(file), img = new Image();
@@ -439,7 +444,7 @@
 
   function imageFile(files) {
     for (var i = 0; files && i < files.length; i++) {
-      if (/^image\//.test(files[i].type)) return files[i];
+      if (/^image\//.test(files[i].type) || /\.svg$/i.test(files[i].name)) return files[i];
     }
     return null;
   }
@@ -470,7 +475,7 @@
   function pickImage(onFile) {
     var input = document.createElement("input");
     input.type = "file";
-    input.accept = "image/png,image/jpeg,image/gif,image/webp";
+    input.accept = "image/png,image/jpeg,image/gif,image/webp,image/svg+xml,.svg";
     input.addEventListener("change", function () { if (input.files[0]) onFile(input.files[0]); });
     input.click();
   }

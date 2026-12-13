@@ -16,9 +16,43 @@ use crate::auth::{Auth, SessionUser, escape, internal};
 use crate::board::{hidden_csrf, render_markdown};
 
 type BlogResult<T> = Result<T, Response>;
-type Post = (i64, i64, String, String, String, String, String);
 
 const PAGE_SIZE: i64 = 20;
+
+#[derive(sqlx::FromRow)]
+struct PostSummary {
+    id: i64,
+    title: String,
+    body: String,
+    author_name: String,
+    created_at: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct Post {
+    id: i64,
+    user_id: i64,
+    title: String,
+    body: String,
+    author_name: String,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct Comment {
+    id: i64,
+    user_id: i64,
+    body: String,
+    author_name: String,
+    created_at: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct CommentEdit {
+    user_id: i64,
+    body: String,
+}
 
 pub fn routes() -> Router<Arc<Auth>> {
     Router::new()
@@ -183,8 +217,8 @@ async fn list(
         format!("&q={}", url_encode(&search))
     };
     auth.initialize().await.map_err(IntoResponse::into_response)?;
-    let rows = sqlx::query_as::<_, (i64, String, String, String, String)>(
-        "SELECT p.id, p.title, p.body, u.display_name, to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM cozysoft_posts p JOIN cozysoft_users u ON u.id = p.user_id WHERE ($3 = '' OR p.title ILIKE $4 OR p.body ILIKE $4 OR u.display_name ILIKE $4) ORDER BY p.id DESC LIMIT $1 OFFSET $2",
+    let rows = sqlx::query_as::<_, PostSummary>(
+        "SELECT p.id, p.title, p.body, u.display_name AS author_name, to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS created_at FROM cozysoft_posts p JOIN cozysoft_users u ON u.id = p.user_id WHERE ($3 = '' OR p.title ILIKE $4 OR p.body ILIKE $4 OR u.display_name ILIKE $4) ORDER BY p.id DESC LIMIT $1 OFFSET $2",
     )
     .bind(PAGE_SIZE + 1)
     .bind((page_number - 1) * PAGE_SIZE)
@@ -213,13 +247,14 @@ async fn list(
             "<p>검색 결과가 없습니다.</p>"
         });
     }
-    for (id, title, text, name, created) in rows.iter().take(PAGE_SIZE as usize) {
+    for post in rows.iter().take(PAGE_SIZE as usize) {
         body.push_str(&format!(
-            "<article class=\"question-row\"><a href=\"/blog/{id}\">{}</a><p class=\"blog-excerpt\">{}</p><div class=\"board-meta\">{} · {} UTC</div></article>",
-            escape(title),
-            escape(&excerpt(text)),
-            escape(name),
-            escape(created)
+            "<article class=\"question-row\"><a href=\"/blog/{}\">{}</a><p class=\"blog-excerpt\">{}</p><div class=\"board-meta\">{} · {} UTC</div></article>",
+            post.id,
+            escape(&post.title),
+            escape(&excerpt(&post.body)),
+            escape(&post.author_name),
+            escape(&post.created_at)
         ));
     }
     body.push_str("</div><div class=\"board-actions pagination\">");
@@ -237,7 +272,7 @@ async fn list(
 async fn find_post(auth: &Auth, id: i64) -> BlogResult<Post> {
     auth.initialize().await.map_err(IntoResponse::into_response)?;
     sqlx::query_as::<_, Post>(
-        "SELECT p.id, p.user_id, p.title, p.body, u.display_name, to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), to_char(p.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM cozysoft_posts p JOIN cozysoft_users u ON u.id = p.user_id WHERE p.id = $1",
+        "SELECT p.id, p.user_id, p.title, p.body, u.display_name AS author_name, to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS created_at, to_char(p.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS updated_at FROM cozysoft_posts p JOIN cozysoft_users u ON u.id = p.user_id WHERE p.id = $1",
     )
     .bind(id)
     .fetch_optional(&auth.pool)
@@ -252,30 +287,35 @@ async fn detail(
     Path(id): Path<i64>,
 ) -> BlogResult<Response> {
     let current = auth.session(&jar).await.map_err(IntoResponse::into_response)?;
-    let (_, owner, title, text, name, created, updated) = find_post(&auth, id).await?;
-    let edited = if updated != created {
-        format!(" · 수정 {} UTC", escape(&updated))
+    let post = find_post(&auth, id).await?;
+    let edited = if post.updated_at != post.created_at {
+        format!(" · 수정 {} UTC", escape(&post.updated_at))
     } else {
         String::new()
     };
     let mut body = format!(
         "<a href=\"/blog\">← 블로그 목록</a><article class=\"board-card\"><h1>{}</h1><p class=\"board-meta\">{} · {} UTC{edited}</p><div class=\"board-content\">{}</div>",
-        escape(&title),
-        escape(&name),
-        escape(&created),
-        markdown(&text)
+        escape(&post.title),
+        escape(&post.author_name),
+        escape(&post.created_at),
+        markdown(&post.body)
     );
-    if let Some(user) = current.as_ref().filter(|u| u.is_admin || u.id == owner) {
+    if let Some(user) = current
+        .as_ref()
+        .filter(|u| u.is_admin || u.id == post.user_id)
+    {
         body.push_str(&format!(
-            "<div class=\"board-actions\"><a class=\"auth-button\" href=\"/blog/{id}/edit\">수정</a><form method=\"post\" action=\"/blog/{id}/delete\" onsubmit=\"return confirm('글을 삭제하시겠습니까?')\">{}<button class=\"auth-button danger\" type=\"submit\">삭제</button></form></div>",
+            "<div class=\"board-actions\"><a class=\"auth-button\" href=\"/blog/{}/edit\">수정</a><form method=\"post\" action=\"/blog/{}/delete\" onsubmit=\"return confirm('글을 삭제하시겠습니까?')\">{}<button class=\"auth-button danger\" type=\"submit\">삭제</button></form></div>",
+            post.id,
+            post.id,
             hidden_csrf(user)
         ));
     }
     body.push_str("</article>");
-    let comments = sqlx::query_as::<_, (i64, i64, String, String, String)>(
-        "SELECT c.id, c.user_id, c.body, u.display_name, to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM cozysoft_post_comments c JOIN cozysoft_users u ON u.id = c.user_id WHERE c.post_id = $1 ORDER BY c.id",
+    let comments = sqlx::query_as::<_, Comment>(
+        "SELECT c.id, c.user_id, c.body, u.display_name AS author_name, to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS created_at FROM cozysoft_post_comments c JOIN cozysoft_users u ON u.id = c.user_id WHERE c.post_id = $1 ORDER BY c.id",
     )
-    .bind(id)
+    .bind(post.id)
     .fetch_all(&auth.pool)
     .await
     .map_err(database)?;
@@ -283,16 +323,21 @@ async fn detail(
     if comments.is_empty() {
         body.push_str("<p>아직 댓글이 없습니다.</p>");
     }
-    for (comment_id, author, text, name, created) in comments {
+    for comment in comments {
         body.push_str(&format!(
             "<article class=\"board-card\"><p class=\"board-meta\">{} · {} UTC</p><div class=\"board-content\">{}</div>",
-            escape(&name),
-            escape(&created),
-            comment_markdown(&text)
+            escape(&comment.author_name),
+            escape(&comment.created_at),
+            comment_markdown(&comment.body)
         ));
-        if let Some(user) = current.as_ref().filter(|u| u.is_admin || u.id == author) {
+        if let Some(user) = current
+            .as_ref()
+            .filter(|u| u.is_admin || u.id == comment.user_id)
+        {
             body.push_str(&format!(
-                "<div class=\"board-actions\"><a class=\"auth-button\" href=\"/blog/{id}/comments/{comment_id}/edit\">수정</a><form method=\"post\" action=\"/blog/{id}/comments/{comment_id}/delete\" onsubmit=\"return confirm('댓글을 삭제하시겠습니까?')\">{}<button class=\"auth-button danger\" type=\"submit\">삭제</button></form></div>",
+                "<div class=\"board-actions\"><a class=\"auth-button\" href=\"/blog/{id}/comments/{}/edit\">수정</a><form method=\"post\" action=\"/blog/{id}/comments/{}/delete\" onsubmit=\"return confirm('댓글을 삭제하시겠습니까?')\">{}<button class=\"auth-button danger\" type=\"submit\">삭제</button></form></div>",
+                comment.id,
+                comment.id,
                 hidden_csrf(user)
             ));
         }
@@ -300,12 +345,19 @@ async fn detail(
     }
     match current.as_ref() {
         Some(user) => body.push_str(&format!(
-            "<section class=\"board-card\"><h2>댓글 작성</h2><form class=\"board-form\" method=\"post\" action=\"/blog/{id}/comments\">{}<label for=\"comment\">댓글</label><textarea id=\"comment\" name=\"body\" required maxlength=\"5000\" data-image-upload=\"/software/images\"></textarea><button class=\"button\" type=\"submit\">댓글 등록</button></form></section>",
+            "<section class=\"board-card\"><h2>댓글 작성</h2><form class=\"board-form\" method=\"post\" action=\"/blog/{}/comments\">{}<label for=\"comment\">댓글</label><textarea id=\"comment\" name=\"body\" required maxlength=\"5000\" data-image-upload=\"/software/images\"></textarea><button class=\"button\" type=\"submit\">댓글 등록</button></form></section>",
+            post.id,
             hidden_csrf(user)
         )),
         None => body.push_str("<p>댓글은 <a href=\"/\">홈</a>에서 로그인한 후 작성할 수 있습니다.</p>"),
     }
-    Ok(page(&auth, &jar, &format!("{title} | CozySoft 블로그"), body).await)
+    Ok(page(
+        &auth,
+        &jar,
+        &format!("{} | CozySoft 블로그", post.title),
+        body,
+    )
+    .await)
 }
 
 fn post_form(user: &SessionUser, heading: &str, action: &str, title: &str, text: &str) -> String {
@@ -338,7 +390,7 @@ async fn create_post(
     csrf(&user, &form.csrf)?;
     check_post(&form.title, &form.body)?;
     auth.initialize().await.map_err(IntoResponse::into_response)?;
-    let (id,): (i64,) = sqlx::query_as(
+    let id: i64 = sqlx::query_scalar(
         "INSERT INTO cozysoft_posts (user_id, title, body) VALUES ($1, $2, $3) RETURNING id",
     )
     .bind(user.id)
@@ -356,13 +408,19 @@ async fn edit_post(
     Path(id): Path<i64>,
 ) -> BlogResult<Response> {
     let user = user(&auth, &jar).await?;
-    let (_, owner, title, text, ..) = find_post(&auth, id).await?;
-    may_edit(&user, owner)?;
+    let post = find_post(&auth, id).await?;
+    may_edit(&user, post.user_id)?;
     Ok(page(
         &auth,
         &jar,
         "글 수정 | CozySoft 블로그",
-        post_form(&user, "글 수정", &format!("/blog/{id}/edit"), &title, &text),
+        post_form(
+            &user,
+            "글 수정",
+            &format!("/blog/{id}/edit"),
+            &post.title,
+            &post.body,
+        ),
     )
     .await)
 }
@@ -376,8 +434,8 @@ async fn update_post(
     let user = user(&auth, &jar).await?;
     csrf(&user, &form.csrf)?;
     check_post(&form.title, &form.body)?;
-    let (_, owner, ..) = find_post(&auth, id).await?;
-    may_edit(&user, owner)?;
+    let post = find_post(&auth, id).await?;
+    may_edit(&user, post.user_id)?;
     let result = sqlx::query(
         "UPDATE cozysoft_posts SET title = $1, body = $2, updated_at = now() WHERE id = $3 AND (user_id = $4 OR $5)",
     )
@@ -408,8 +466,8 @@ async fn delete_post(
 ) -> BlogResult<Redirect> {
     let user = user(&auth, &jar).await?;
     csrf(&user, &form.csrf)?;
-    let (_, owner, ..) = find_post(&auth, id).await?;
-    may_edit(&user, owner)?;
+    let post = find_post(&auth, id).await?;
+    may_edit(&user, post.user_id)?;
     let result = sqlx::query("DELETE FROM cozysoft_posts WHERE id = $1 AND (user_id = $2 OR $3)")
         .bind(id)
         .bind(user.id)
@@ -467,9 +525,9 @@ async fn create_comment(
     Ok(Redirect::to(&format!("/blog/{id}")))
 }
 
-async fn find_comment(auth: &Auth, post_id: i64, comment_id: i64) -> BlogResult<(i64, String)> {
+async fn find_comment(auth: &Auth, post_id: i64, comment_id: i64) -> BlogResult<CommentEdit> {
     auth.initialize().await.map_err(IntoResponse::into_response)?;
-    sqlx::query_as::<_, (i64, String)>(
+    sqlx::query_as::<_, CommentEdit>(
         "SELECT user_id, body FROM cozysoft_post_comments WHERE id = $1 AND post_id = $2",
     )
     .bind(comment_id)
@@ -486,12 +544,12 @@ async fn edit_comment(
     Path((id, comment_id)): Path<(i64, i64)>,
 ) -> BlogResult<Response> {
     let user = user(&auth, &jar).await?;
-    let (owner, text) = find_comment(&auth, id, comment_id).await?;
-    may_edit(&user, owner)?;
+    let comment = find_comment(&auth, id, comment_id).await?;
+    may_edit(&user, comment.user_id)?;
     let body = format!(
         "<a href=\"/blog/{id}\">← 글로 돌아가기</a><h1>댓글 수정</h1><form class=\"board-card board-form\" method=\"post\" action=\"/blog/{id}/comments/{comment_id}/edit\">{}<label for=\"body\">댓글</label><textarea id=\"body\" name=\"body\" required maxlength=\"5000\" data-image-upload=\"/software/images\">{}</textarea><button class=\"button\" type=\"submit\">저장</button></form>",
         hidden_csrf(&user),
-        escape(&text)
+        escape(&comment.body)
     );
     Ok(page(&auth, &jar, "댓글 수정 | CozySoft 블로그", body).await)
 }
@@ -505,8 +563,8 @@ async fn update_comment(
     let user = user(&auth, &jar).await?;
     csrf(&user, &form.csrf)?;
     check_comment(&form.body)?;
-    let (owner, _) = find_comment(&auth, id, comment_id).await?;
-    may_edit(&user, owner)?;
+    let comment = find_comment(&auth, id, comment_id).await?;
+    may_edit(&user, comment.user_id)?;
     sqlx::query("UPDATE cozysoft_post_comments SET body = $1 WHERE id = $2 AND post_id = $3")
         .bind(form.body.trim())
         .bind(comment_id)
@@ -525,8 +583,8 @@ async fn delete_comment(
 ) -> BlogResult<Redirect> {
     let user = user(&auth, &jar).await?;
     csrf(&user, &form.csrf)?;
-    let (owner, _) = find_comment(&auth, id, comment_id).await?;
-    may_edit(&user, owner)?;
+    let comment = find_comment(&auth, id, comment_id).await?;
+    may_edit(&user, comment.user_id)?;
     sqlx::query("DELETE FROM cozysoft_post_comments WHERE id = $1 AND post_id = $2")
         .bind(comment_id)
         .bind(id)
